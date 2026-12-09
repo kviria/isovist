@@ -1,0 +1,92 @@
+{
+  "name": "@kviria/isovist",
+  "version": "0.1.0",
+  "description": "Zero-dependency 2D dual-range isovist and 2.5D skyline visibility engine for urban geometry in TypeScript",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "keywords": [
+    "isovist",
+    "visibility",
+    "visibility-polygon",
+    "viewshed",
+    "skyline",
+    "2.5d",
+    "urban-geometry",
+    "space-syntax",
+    "raycasting",
+    "dda",
+    "geospatial",
+    "geojson",
+    "typescript"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kviria/isovist.git"
+  },
+  "homepage": "https://github.com/Kviria/isovist#readme",
+  "bugs": {
+    "url": "https://github.com/Kviria/isovist/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./oracle": {
+      "import": {
+        "types": "./dist/esm/oracle.d.ts",
+        "default": "./dist/esm/oracle.js"
+      },
+      "require": {
+        "types": "./dist/cjs/oracle.d.ts",
+        "default": "./dist/cjs/oracle.js"
+      }
+    },
+    "./geojson": {
+      "import": {
+        "types": "./dist/esm/geojson.d.ts",
+        "default": "./dist/esm/geojson.js"
+      },
+      "require": {
+        "types": "./dist/cjs/geojson.d.ts",
+        "default": "./dist/cjs/geojson.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/emit-pkg-types.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench": "npm run build && node bench/urban-1500.mjs",
+    "demo": "npm run build && node demo/serve.mjs",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.5",
+    "eslint": "^10.14.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.1",
+    "vitest": "^5.1.0"
+  }
+}

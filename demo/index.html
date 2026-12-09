@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@kviria/isovist — Interactive 2D & 2.5D Visibility Playground</title>
+    <style>
+      :root {
+        --bg: #0b0d12;
+        --panel: #121621;
+        --border: #232a3b;
+        --text: #e6eaf2;
+        --muted: #8b96ad;
+        --accent: #38bdf8;
+        --near: rgba(56, 189, 248, 0.24);
+        --far: rgba(56, 189, 248, 0.1);
+        --green: #34d399;
+        --amber: #fbbf24;
+        --red: #f87171;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        display: grid;
+        grid-template-columns: 320px 1fr;
+        height: 100vh;
+        overflow: hidden;
+      }
+      aside {
+        background: var(--panel);
+        border-right: 1px solid var(--border);
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        overflow-y: auto;
+      }
+      h1 {
+        font-size: 16px;
+        margin: 0;
+        letter-spacing: -0.01em;
+      }
+      p.sub {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+      .group {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .group-title {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+      label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+      }
+      label span.row {
+        display: flex;
+        justify-content: space-between;
+        color: var(--muted);
+      }
+      label strong {
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+      select,
+      button {
+        background: #1a2030;
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--accent);
+      }
+      input[type="range"] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .metric {
+        background: #0d111a;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+      }
+      .metric .k {
+        font-size: 10px;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .metric .v {
+        font-size: 14px;
+        font-weight: 600;
+        margin-top: 2px;
+        font-variant-numeric: tabular-nums;
+      }
+      .pill {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 8px;
+        border-radius: 999px;
+      }
+      .pill.directly_visible {
+        background: rgba(52, 211, 153, 0.16);
+        color: var(--green);
+      }
+      .pill.visible_above_skyline {
+        background: rgba(251, 191, 36, 0.16);
+        color: var(--amber);
+      }
+      .pill.occluded,
+      .pill.out_of_range {
+        background: rgba(248, 113, 113, 0.16);
+        color: var(--red);
+      }
+      main {
+        position: relative;
+        display: flex;
+        align-items: stretch;
+        justify-content: stretch;
+      }
+      canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        cursor: crosshair;
+      }
+      .hint {
+        position: absolute;
+        left: 16px;
+        bottom: 14px;
+        background: rgba(11, 13, 18, 0.84);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: 12px;
+        color: var(--muted);
+        pointer-events: none;
+      }
+      @media (max-width: 820px) {
+        body {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto 1fr;
+        }
+        aside {
+          max-height: 44vh;
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div>
+        <h1>@kviria/isovist</h1>
+        <p class="sub">Zero-dependency 2D dual-range isovist &amp; 2.5D skyline visibility kernel.</p>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Scene</div>
+        <select id="preset">
+          <option value="midtown">Dense Urban Core (450 buildings)</option>
+          <option value="canyon">Street Canyon &amp; Plaza</option>
+          <option value="courtyard">Concave L-Block Courtyards</option>
+          <option value="skyline">Foreground Blocks + Tall Tower</option>
+        </select>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+          <button id="toggleLock">Lock Observer</button>
+          <button id="exportGeoJson">Copy GeoJSON</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Parameters</div>
+        <label>
+          <span class="row"><span>Eye height</span><strong id="vEye">1.7 m</strong></span>
+          <input id="eyeHeight" type="range" min="1.7" max="80" step="0.5" value="1.7" />
+        </label>
+        <label>
+          <span class="row"><span>Near radius</span><strong id="vNear">200 m</strong></span>
+          <input id="nearRadius" type="range" min="60" max="350" step="10" value="200" />
+        </label>
+        <label>
+          <span class="row"><span>Far radius</span><strong id="vFar">420 m</strong></span>
+          <input id="farRadius" type="range" min="150" max="600" step="10" value="420" />
+        </label>
+        <label>
+          <span class="row"><span>Ray count</span><strong id="vRays">360</strong></span>
+          <input id="rayCount" type="range" min="72" max="720" step="36" value="360" />
+        </label>
+        <label>
+          <span class="row"><span>2.5D target height</span><strong id="vTargetH">180 m</strong></span>
+          <input id="targetHeight" type="range" min="5" max="350" step="5" value="180" />
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Live Telemetry</div>
+        <div class="metrics">
+          <div class="metric">
+            <div class="k">Compute</div>
+            <div class="v" id="mMs">0.00 ms</div>
+          </div>
+          <div class="metric">
+            <div class="k">Buildings</div>
+            <div class="v" id="mBldg">0</div>
+          </div>
+          <div class="metric">
+            <div class="k">Near Openness</div>
+            <div class="v" id="mOpenNear">0%</div>
+          </div>
+          <div class="metric">
+            <div class="k">Far Openness</div>
+            <div class="v" id="mOpenFar">0%</div>
+          </div>
+          <div class="metric">
+            <div class="k">Max Sightline</div>
+            <div class="v" id="mMax">0 m</div>
+          </div>
+          <div class="metric">
+            <div class="k">Dominant Vista</div>
+            <div class="v" id="mAz">0°</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">2.5D Skyline Sightline (Right-Click / Click to place target)</div>
+        <div id="visBadge"><span class="pill directly_visible">directly_visible</span></div>
+        <div style="font-size: 12px; color: var(--muted); line-height: 1.5" id="visDetail"></div>
+      </div>
+    </aside>
+
+    <main>
+      <canvas id="canvas"></canvas>
+      <div class="hint">Move cursor to steer observer · Click to place 2.5D skyline target · Press Space to lock observer</div>
+    </main>
+
+    <script type="module">
+      import {
+        checkVisibility25D,
+        computeDualIsovist,
+        createLocalProjection,
+        dualIsovistToGeoJSON,
+      } from "../dist/esm/index.js";
+
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+
+      function seededRng(seed) {
+        let s = seed >>> 0;
+        return () => {
+          s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+          return s / 0x100000000;
+        };
+      }
+
+      function rect(id, minX, minY, maxX, maxY, heightM) {
+        return {
+          id,
+          heightM,
+          ring: [
+            { x: minX, y: minY },
+            { x: maxX, y: minY },
+            { x: maxX, y: maxY },
+            { x: minX, y: maxY },
+          ],
+        };
+      }
+
+      function buildPreset(name) {
+        if (name === "canyon") {
+          const out = [];
+          for (let i = -5; i <= 5; i += 1) {
+            if (i === 0) continue;
+            const y = i * 70;
+            out.push(rect(`west-${i}`, -90, y - 24, -22, y + 24, 32 + Math.abs(i) * 4));
+            out.push(rect(`east-${i}`, 22, y - 24, 90, y + 24, 28 + Math.abs(i) * 5));
+            out.push(rect(`outer-w-${i}`, -220, y - 26, -125, y + 26, 45));
+            out.push(rect(`outer-e-${i}`, 125, y - 26, 220, y + 26, 52));
+          }
+          out.push(rect("north-landmark", -35, 360, 35, 420, 210));
+          return out;
+        }
+        if (name === "courtyard") {
+          const out = [];
+          const offsets = [
+            [-160, -140],
+            [110, -140],
+            [-160, 110],
+            [110, 110],
+          ];
+          offsets.forEach(([ox, oy], idx) => {
+            out.push({
+              id: `l-block-${idx}`,
+              heightM: 24 + idx * 8,
+              ring: [
+                { x: ox - 55, y: oy - 55 },
+                { x: ox + 55, y: oy - 55 },
+                { x: ox + 55, y: oy - 18 },
+                { x: ox - 18, y: oy - 18 },
+                { x: ox - 18, y: oy + 55 },
+                { x: ox - 55, y: oy + 55 },
+              ],
+            });
+            out.push(rect(`infill-${idx}`, ox + 8, oy + 8, ox + 52, oy + 52, 14 + idx * 5));
+          });
+          out.push(rect("central-pavilion", -12, -12, 12, 12, 1.2));
+          return out;
+        }
+        if (name === "skyline") {
+          const out = [];
+          for (let x = -220; x <= 220; x += 62) {
+            out.push(rect(`row-front-${x}`, x - 22, 65, x + 22, 105, 16));
+            out.push(rect(`row-mid-${x}`, x - 24, 155, x + 24, 198, 28));
+          }
+          out.push(rect("spire-tower", -28, 285, 28, 340, 240));
+          out.push(rect("south-wall", -140, -130, 140, -90, 22));
+          return out;
+        }
+        // midtown: 450 randomized urban blocks
+        const rand = seededRng(2026);
+        const out = [];
+        for (let i = 0; i < 450; i += 1) {
+          const ang = rand() * Math.PI * 2;
+          const dist = 36 + rand() * 440;
+          const cx = Math.cos(ang) * dist;
+          const cy = Math.sin(ang) * dist;
+          const hw = 7 + rand() * 14;
+          const hh = 7 + rand() * 14;
+          out.push(rect(`b-${i}`, cx - hw, cy - hh, cx + hw, cy + hh, 8 + rand() * 68));
+        }
+        return out;
+      }
+
+      let buildings = buildPreset("midtown");
+      let observer = { x: 0, y: 0 };
+      let target = { x: 180, y: 210 };
+      let observerLocked = false;
+      let lastDual = null;
+
+      const el = {
+        preset: document.getElementById("preset"),
+        toggleLock: document.getElementById("toggleLock"),
+        exportGeoJson: document.getElementById("exportGeoJson"),
+        eyeHeight: document.getElementById("eyeHeight"),
+        nearRadius: document.getElementById("nearRadius"),
+        farRadius: document.getElementById("farRadius"),
+        rayCount: document.getElementById("rayCount"),
+        targetHeight: document.getElementById("targetHeight"),
+        vEye: document.getElementById("vEye"),
+        vNear: document.getElementById("vNear"),
+        vFar: document.getElementById("vFar"),
+        vRays: document.getElementById("vRays"),
+        vTargetH: document.getElementById("vTargetH"),
+        mMs: document.getElementById("mMs"),
+        mBldg: document.getElementById("mBldg"),
+        mOpenNear: document.getElementById("mOpenNear"),
+        mOpenFar: document.getElementById("mOpenFar"),
+        mMax: document.getElementById("mMax"),
+        mAz: document.getElementById("mAz"),
+        visBadge: document.getElementById("visBadge"),
+        visDetail: document.getElementById("visDetail"),
+      };
+
+      const WORLD_SPAN = 960;
+
+      function worldToCanvas(pt, w, h) {
+        const scale = Math.min(w, h) / WORLD_SPAN;
+        return { x: w * 0.5 + pt.x * scale, y: h * 0.5 - pt.y * scale };
+      }
+
+      function canvasToWorld(cx, cy, w, h) {
+        const scale = Math.min(w, h) / WORLD_SPAN;
+        return { x: (cx - w * 0.5) / scale, y: (h * 0.5 - cy) / scale };
+      }
+
+      function render() {
+        const dpr = window.devicePixelRatio || 1;
+        const rectBox = canvas.getBoundingClientRect();
+        const w = Math.max(1, Math.floor(rectBox.width));
+        const h = Math.max(1, Math.floor(rectBox.height));
+        if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+          canvas.width = w * dpr;
+          canvas.height = h * dpr;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const eyeHeightM = Number(el.eyeHeight.value);
+        let nearRadiusM = Number(el.nearRadius.value);
+        const farRadiusM = Number(el.farRadius.value);
+        if (nearRadiusM > farRadiusM) {
+          nearRadiusM = farRadiusM;
+          el.nearRadius.value = String(nearRadiusM);
+        }
+        const rayCount = Number(el.rayCount.value);
+        const targetHeightM = Number(el.targetHeight.value);
+
+        el.vEye.textContent = `${eyeHeightM.toFixed(1)} m`;
+        el.vNear.textContent = `${nearRadiusM} m`;
+        el.vFar.textContent = `${farRadiusM} m`;
+        el.vRays.textContent = `${rayCount}`;
+        el.vTargetH.textContent = `${targetHeightM} m`;
+
+        const t0 = performance.now();
+        const dual = computeDualIsovist(observer, buildings, {
+          nearRadiusM,
+          farRadiusM,
+          rayCount,
+          eyeHeightM,
+        });
+        const vis = checkVisibility25D(dual.index, {
+          x: target.x,
+          y: target.y,
+          heightM: targetHeightM,
+        });
+        const elapsedMs = performance.now() - t0;
+        lastDual = dual;
+
+        el.mMs.textContent = `${elapsedMs.toFixed(2)} ms`;
+        el.mBldg.textContent = `${dual.index.buildingsEvaluated}`;
+        el.mOpenNear.textContent = `${(dual.near.opennessRatio * 100).toFixed(1)}%`;
+        el.mOpenFar.textContent = `${(dual.far.opennessRatio * 100).toFixed(1)}%`;
+        el.mMax.textContent = `${dual.far.maxSightlineM.toFixed(0)} m`;
+        el.mAz.textContent = `${dual.far.dominantVistaAzimuthDeg.toFixed(0)}°`;
+
+        el.visBadge.innerHTML = `<span class="pill ${vis.visibility}">${vis.visibility}</span>`;
+        el.visDetail.textContent =
+          `Distance: ${vis.distanceM.toFixed(1)} m · Target top: ${vis.targetTopAngleDeg.toFixed(1)}°` +
+          (vis.maxObstructionAngleDeg !== null
+            ? ` · Max roof: ${vis.maxObstructionAngleDeg.toFixed(1)}° (${vis.blockingOccluderId})`
+            : " · Unobstructed") +
+          ` · Visible height: ${vis.visibleHeightM.toFixed(1)} m`;
+
+        // Clear background
+        ctx.fillStyle = "#0b0d12";
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle metric grid (every 100 m)
+        ctx.strokeStyle = "rgba(139, 150, 173, 0.08)";
+        ctx.lineWidth = 1;
+        for (let m = -500; m <= 500; m += 100) {
+          const pA = worldToCanvas({ x: m, y: -500 }, w, h);
+          const pB = worldToCanvas({ x: m, y: 500 }, w, h);
+          ctx.beginPath();
+          ctx.moveTo(pA.x, pA.y);
+          ctx.lineTo(pB.x, pB.y);
+          ctx.stroke();
+          const hA = worldToCanvas({ x: -500, y: m }, w, h);
+          const hB = worldToCanvas({ x: 500, y: m }, w, h);
+          ctx.beginPath();
+          ctx.moveTo(hA.x, hA.y);
+          ctx.lineTo(hB.x, hB.y);
+          ctx.stroke();
+        }
+
+        // Draw far & near isovist polygons
+        const drawPoly = (verts, fill, stroke) => {
+          if (verts.length < 3) return;
+          ctx.beginPath();
+          const p0 = worldToCanvas(verts[0], w, h);
+          ctx.moveTo(p0.x, p0.y);
+          for (let i = 1; i < verts.length; i += 1) {
+            const p = worldToCanvas(verts[i], w, h);
+            ctx.lineTo(p.x, p.y);
+          }
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        };
+
+        drawPoly(dual.far.vertices, "rgba(56, 189, 248, 0.11)", "rgba(56, 189, 248, 0.42)");
+        drawPoly(dual.near.vertices, "rgba(56, 189, 248, 0.22)", "rgba(56, 189, 248, 0.85)");
+
+        // Draw buildings shaded by height; highlight active 2.5D blocker
+        for (const b of buildings) {
+          const isBlocker = vis.blockingOccluderId === b.id;
+          const isBelowEye = b.heightM > 0 && b.heightM < eyeHeightM;
+          const isVisible = dual.visibleArcDegById.has(b.id);
+          ctx.beginPath();
+          const p0 = worldToCanvas(b.ring[0], w, h);
+          ctx.moveTo(p0.x, p0.y);
+          for (let i = 1; i < b.ring.length; i += 1) {
+            const p = worldToCanvas(b.ring[i], w, h);
+            ctx.lineTo(p.x, p.y);
+          }
+          ctx.closePath();
+          if (isBlocker) {
+            ctx.fillStyle = "rgba(248, 113, 113, 0.45)";
+            ctx.strokeStyle = "#f87171";
+            ctx.lineWidth = 1.8;
+          } else if (isBelowEye) {
+            ctx.fillStyle = "rgba(139, 150, 173, 0.12)";
+            ctx.strokeStyle = "rgba(139, 150, 173, 0.28)";
+            ctx.lineWidth = 1;
+          } else {
+            const lum = Math.min(255, Math.round(35 + b.heightM * 1.4));
+            ctx.fillStyle = `rgba(${lum}, ${Math.min(255, lum + 12)}, ${Math.min(255, lum + 32)}, 0.88)`;
+            ctx.strokeStyle = isVisible ? "rgba(125, 211, 252, 0.55)" : "rgba(148, 163, 184, 0.22)";
+            ctx.lineWidth = isVisible ? 1.2 : 0.8;
+          }
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Draw 2.5D skyline sightline ray
+        const obsC = worldToCanvas(observer, w, h);
+        const tgtC = worldToCanvas(target, w, h);
+        ctx.beginPath();
+        ctx.moveTo(obsC.x, obsC.y);
+        ctx.lineTo(tgtC.x, tgtC.y);
+        ctx.strokeStyle =
+          vis.visibility === "directly_visible"
+            ? "#34d399"
+            : vis.visibility === "visible_above_skyline"
+              ? "#fbbf24"
+              : "#f87171";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Draw target marker
+        ctx.beginPath();
+        ctx.arc(tgtC.x, tgtC.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+        ctx.strokeStyle = "#0b0d12";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Draw observer marker
+        ctx.beginPath();
+        ctx.arc(obsC.x, obsC.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      canvas.addEventListener("mousemove", (ev) => {
+        if (observerLocked) return;
+        const box = canvas.getBoundingClientRect();
+        observer = canvasToWorld(ev.clientX - box.left, ev.clientY - box.top, box.width, box.height);
+        render();
+      });
+
+      canvas.addEventListener("click", (ev) => {
+        const box = canvas.getBoundingClientRect();
+        target = canvasToWorld(ev.clientX - box.left, ev.clientY - box.top, box.width, box.height);
+        render();
+      });
+
+      window.addEventListener("keydown", (ev) => {
+        if (ev.code === "Space") {
+          ev.preventDefault();
+          observerLocked = !observerLocked;
+          el.toggleLock.textContent = observerLocked ? "Unlock Observer" : "Lock Observer";
+        }
+      });
+
+      el.toggleLock.addEventListener("click", () => {
+        observerLocked = !observerLocked;
+        el.toggleLock.textContent = observerLocked ? "Unlock Observer" : "Lock Observer";
+      });
+
+      el.preset.addEventListener("change", () => {
+        buildings = buildPreset(el.preset.value);
+        observer = { x: 0, y: 0 };
+        render();
+      });
+
+      el.exportGeoJson.addEventListener("click", async () => {
+        if (!lastDual) return;
+        const proj = createLocalProjection({ lng: -73.9857, lat: 40.7484 });
+        const json = JSON.stringify(dualIsovistToGeoJSON(lastDual, proj), null, 2);
+        try {
+          await navigator.clipboard.writeText(json);
+          el.exportGeoJson.textContent = "Copied!";
+          setTimeout(() => {
+            el.exportGeoJson.textContent = "Copy GeoJSON";
+          }, 1200);
+        } catch {
+          console.log(json);
+        }
+      });
+
+      for (const input of [el.eyeHeight, el.nearRadius, el.farRadius, el.rayCount, el.targetHeight]) {
+        input.addEventListener("input", render);
+      }
+
+      window.addEventListener("resize", render);
+      render();
+    </script>
+  </body>
+</html>
