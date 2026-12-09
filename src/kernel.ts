@@ -57,6 +57,7 @@ interface RayTable {
   readonly stepDeg: number;
 }
 
+const MAX_CACHED_RAY_TABLES = 16;
 const RAY_TABLES = new Map<number, RayTable>();
 
 function getRayTable(count: number): RayTable {
@@ -72,6 +73,14 @@ function getRayTable(count: number): RayTable {
     sin[i] = Math.sin(theta);
   }
   const table: RayTable = { count, angles, cos, sin, stepDeg: 360 / count };
+  if (RAY_TABLES.size >= MAX_CACHED_RAY_TABLES) {
+    for (const key of RAY_TABLES.keys()) {
+      if (key !== DEFAULT_RAY_COUNT) {
+        RAY_TABLES.delete(key);
+        break;
+      }
+    }
+  }
   RAY_TABLES.set(count, table);
   return table;
 }
@@ -447,15 +456,54 @@ function buildIsovistPolygon(
 
   const vertices: Point2D[] = new Array(rayCount);
   let maxSightlineM = 0;
-  let dominantAngle = Math.PI / 2;
 
   for (let i = 0; i < rayCount; i += 1) {
     const rawT = bestT[i]!;
     const t = rawT < radiusM ? rawT : radiusM;
     vertices[i] = { x: ox + rayCos[i]! * t, y: oy + raySin[i]! * t };
-    if (t > maxSightlineM + 1e-6) {
+    if (t > maxSightlineM) {
       maxSightlineM = t;
-      dominantAngle = rayAngles[i]!;
+    }
+  }
+
+  // Pick the midpoint of the widest contiguous arc achieving maxSightlineM so open
+  // street corridors and plazas report their true centerline bearing rather than an edge ray.
+  let dominantAngle = Math.PI / 2;
+  if (maxSightlineM > 0) {
+    const maxTol = maxSightlineM - 1e-3;
+    let firstNonMax = -1;
+    for (let i = 0; i < rayCount; i += 1) {
+      const rawT = bestT[i]!;
+      const t = rawT < radiusM ? rawT : radiusM;
+      if (t < maxTol) {
+        firstNonMax = i;
+        break;
+      }
+    }
+    if (firstNonMax !== -1) {
+      let bestLen = 0;
+      let bestStart = 0;
+      let runLen = 0;
+      let runStart = 0;
+      for (let step = 0; step < rayCount; step += 1) {
+        const idx = (firstNonMax + step) % rayCount;
+        const rawT = bestT[idx]!;
+        const t = rawT < radiusM ? rawT : radiusM;
+        if (t >= maxTol) {
+          if (runLen === 0) runStart = step;
+          runLen += 1;
+          if (runLen > bestLen) {
+            bestLen = runLen;
+            bestStart = runStart;
+          }
+        } else {
+          runLen = 0;
+        }
+      }
+      if (bestLen > 0) {
+        const midIdx = (firstNonMax + bestStart + Math.floor((bestLen - 1) / 2)) % rayCount;
+        dominantAngle = rayAngles[midIdx]!;
+      }
     }
   }
 
@@ -598,7 +646,8 @@ export function computeIsovist(
 
 function ensureOccluderGrid(index: SpatialVisibilityIndex): OccluderGrid {
   if (index.grid) return index.grid;
-  const cellM = 64;
+  // Adapt cell size on very large radii so grid memory stays strictly bounded (<= 68 x 68 cells).
+  const cellM = Math.max(64, Math.ceil(index.farRadiusM / 32));
   const half = Math.max(4, Math.ceil((index.farRadiusM + cellM) / cellM));
   const dim = half * 2;
   const originX = index.observer.x - half * cellM;
@@ -693,6 +742,18 @@ export function checkVisibility25D(
   options?: Visibility25DOptions,
 ): Visibility25DResult {
   const radiusM = options?.radiusM ?? index.farRadiusM;
+  if (!Number.isFinite(radiusM) || radiusM <= 0) {
+    throw new RangeError(`radiusM must be finite and > 0, got ${radiusM}`);
+  }
+  if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+    throw new RangeError(`target coordinates must be finite, got (${target.x}, ${target.y})`);
+  }
+  if (!Number.isFinite(target.heightM)) {
+    throw new RangeError(`target.heightM must be finite, got ${target.heightM}`);
+  }
+  if (target.groundElevationM !== undefined && !Number.isFinite(target.groundElevationM)) {
+    throw new RangeError(`target.groundElevationM must be finite, got ${target.groundElevationM}`);
+  }
   const ox = index.observer.x;
   const oy = index.observer.y;
   const dx = target.x - ox;
@@ -765,6 +826,10 @@ export function checkVisibility25D(
     const cellM = grid.cellM;
     const dim = grid.dim;
     const stamp = grid.stamp;
+    if (grid.stampTick >= 0x7fffffff) {
+      stamp.fill(0);
+      grid.stampTick = 0;
+    }
     const tick = ++grid.stampTick;
     let gx = Math.max(0, Math.min(dim - 1, Math.floor((ox - grid.originX) / cellM)));
     let gy = Math.max(0, Math.min(dim - 1, Math.floor((oy - grid.originY) / cellM)));

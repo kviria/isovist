@@ -227,12 +227,89 @@ describe("fast 2D dual-range isovist and 2.5D skyline visibility kernel", () => 
     expect(penthouseView.isovist.opennessRatio).toBeGreaterThan(streetView.isovist.opennessRatio);
   });
 
-  it("throws RangeError on invalid observer, radius, or rayCount arguments", () => {
+  it("throws RangeError on invalid observer, radius, target, or rayCount arguments", () => {
     expect(() => computeDualIsovist({ x: Number.NaN, y: 0 }, [])).toThrow(RangeError);
     expect(() => computeDualIsovist({ x: 0, y: 0 }, [], { nearRadiusM: 300, farRadiusM: 200 })).toThrow(RangeError);
     expect(() => computeDualIsovist({ x: 0, y: 0 }, [], { rayCount: 12 })).toThrow(RangeError);
     expect(() => computeIsovist({ x: 0, y: 0 }, [], { radiusM: -10 })).toThrow(RangeError);
     expect(() => buildVisibilityIndex({ x: 0, y: 0 }, [], { eyeHeightM: -1 })).toThrow(RangeError);
+
+    const idx = buildVisibilityIndex({ x: 0, y: 0 }, []);
+    expect(() => checkVisibility25D(idx, { x: Number.NaN, y: 10, heightM: 20 })).toThrow(RangeError);
+    expect(() => checkVisibility25D(idx, { x: 10, y: 10, heightM: Number.POSITIVE_INFINITY })).toThrow(RangeError);
+    expect(() => checkVisibility25D(idx, { x: 10, y: 10, heightM: 20 }, { radiusM: 0 })).toThrow(RangeError);
+  });
+
+  it("matches oracle 2.5D visibility when observerGroundElevationM is non-zero and occluders omit baseElevationM", () => {
+    const blocker: Occluder25D = {
+      id: "plateau-block",
+      heightM: 20,
+      ring: [
+        { x: -25, y: 50 },
+        { x: 25, y: 50 },
+        { x: 25, y: 65 },
+        { x: -25, y: 65 },
+      ],
+    };
+    const index = buildVisibilityIndex({ x: 0, y: 0 }, [blocker], {
+      farRadiusM: 500,
+      observerGroundElevationM: 120,
+    });
+    const target = { x: 0, y: 200, heightM: 30 };
+
+    const fast = checkVisibility25D(index, target);
+    const ref = checkReferenceVisibility25D(
+      { x: 0, y: 0, groundElevationM: 120 },
+      target,
+      [blocker],
+      500,
+    );
+    expect(fast.visibility).toBe("occluded");
+    expect(fast.visibility).toBe(ref.visibility);
+    expect(fast.maxObstructionAngleDeg).toBeCloseTo(ref.maxObstructionAngleDeg!, 6);
+  });
+
+  it("keeps DDA grid dimensions strictly bounded on very large radii and supports dynamic ray counts", () => {
+    const wide = makeSyntheticCity(3141, 80, 40_000);
+    const index = buildVisibilityIndex({ x: 0, y: 0 }, wide, { farRadiusM: 50_000 });
+    const res = checkVisibility25D(index, { x: 10_000, y: 5_000, heightM: 120 });
+    expect(res.distanceM).toBeCloseTo(Math.hypot(10_000, 5_000), 4);
+    expect(index.grid).toBeDefined();
+    expect(index.grid!.dim).toBeLessThanOrEqual(68);
+
+    for (let rays = 36; rays <= 156; rays += 3) {
+      const out = computeIsovist({ x: 0, y: 0 }, [], { radiusM: 100, rayCount: rays });
+      expect(out.raysCast).toBe(rays);
+    }
+  });
+
+  it("reports the true corridor centerline as dominantVistaAzimuthDeg in a symmetric north-south canyon", () => {
+    const canyon: Occluder25D[] = [
+      {
+        id: "west-wall",
+        heightM: 40,
+        ring: [
+          { x: -55, y: -220 },
+          { x: -15, y: -220 },
+          { x: -15, y: 220 },
+          { x: -55, y: 220 },
+        ],
+      },
+      {
+        id: "east-wall",
+        heightM: 40,
+        ring: [
+          { x: 15, y: -220 },
+          { x: 55, y: -220 },
+          { x: 55, y: 220 },
+          { x: 15, y: 220 },
+        ],
+      },
+    ];
+    const out = computeDualIsovist({ x: 0, y: 0 }, canyon, { nearRadiusM: 250, farRadiusM: 500, rayCount: 360 });
+    const az = out.far.dominantVistaAzimuthDeg;
+    const distToCenterline = Math.min(az, Math.abs(az - 180), Math.abs(az - 360));
+    expect(distToCenterline).toBeLessThanOrEqual(1.5);
   });
 
   it("scales cleanly to 1,500 dense urban buildings", () => {

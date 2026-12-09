@@ -245,6 +245,11 @@ describe("2D/2.5D reference oracle and geometric invariants", () => {
     expect(vis.blockingOccluderId).toBe("dup-bldg");
   });
 
+  it("rejects non-finite observer coordinates or invalid radiusM in computeReferenceIsovist", () => {
+    expect(() => computeReferenceIsovist({ x: Number.NaN, y: 0 }, [], 250)).toThrow(RangeError);
+    expect(() => computeReferenceIsovist({ x: 0, y: 0 }, [], 0)).toThrow(RangeError);
+  });
+
   it("validates off-origin observers and rotated CCW sweeps while rejecting CW winding", () => {
     for (const observer of [
       { x: 1500, y: 1500 },

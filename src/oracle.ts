@@ -55,6 +55,7 @@ function activeSegments(
   radiusM: number,
   eyeHeightM: number,
   excludeIds?: ReadonlySet<string>,
+  defaultBaseElevationM = 0,
 ): { segments: Segment2D[]; insideIds: string[] } {
   const segments: Segment2D[] = [];
   const insideIds: string[] = [];
@@ -90,7 +91,10 @@ function activeSegments(
       continue;
     }
 
-    const baseElevationM = occ.baseElevationM ?? 0;
+    const baseElevationM =
+      occ.baseElevationM !== undefined && Number.isFinite(occ.baseElevationM)
+        ? occ.baseElevationM
+        : defaultBaseElevationM;
     for (let i = 0; i < verts.length; i += 1) {
       const a = verts[i]!;
       const b = verts[(i + 1) % verts.length]!;
@@ -120,6 +124,9 @@ export function computeReferenceIsovist(
   radiusM: number,
   options?: ReferenceIsovistOptions,
 ): ReferenceIsovist {
+  if (!Number.isFinite(observer.x) || !Number.isFinite(observer.y)) {
+    throw new RangeError(`observer coordinates must be finite, got (${observer.x}, ${observer.y})`);
+  }
   if (!Number.isFinite(radiusM) || radiusM <= 0) {
     throw new RangeError(`radiusM must be finite and > 0, got ${radiusM}`);
   }
@@ -298,7 +305,7 @@ export function checkReferenceVisibility25D(
   const eyeHeightM = observer.eyeHeightM ?? DEFAULT_EYE_HEIGHT_M;
   const defaultOccluderHeightM = options?.defaultOccluderHeightM ?? DEFAULT_OCCLUDER_HEIGHT_M;
   const exclude = target.occluderId ? new Set([target.occluderId]) : undefined;
-  const { segments } = activeSegments(observer, occluders, distanceM, eyeHeightM, exclude);
+  const { segments } = activeSegments(observer, occluders, distanceM, eyeHeightM, exclude, obsGroundZ);
 
   let maxObsAngleDeg = -Infinity;
   let worstBlockerId: string | null = null;
