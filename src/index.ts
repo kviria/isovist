@@ -21,10 +21,12 @@ export {
   isNormalizedRing,
   normalizeAngleRad,
   normalizeRing,
+  pointInPolygonWithHoles2D,
   pointInRing2D,
   radToCompassDeg,
   raySegmentIntersect,
   ringArea2D,
+  signedRingArea2D,
 } from "./geometry.js";
 
 export {

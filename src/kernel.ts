@@ -20,7 +20,7 @@ import {
   TWO_PI,
   isNormalizedRing,
   normalizeRing,
-  pointInRing2D,
+  pointInPolygonWithHoles2D,
   radToCompassDeg,
 } from "./geometry.js";
 import type {
@@ -171,12 +171,26 @@ export function buildVisibilityIndex(
       continue;
     }
 
+    let normalizedHoles: (readonly Point2D[])[] | undefined;
+    let holeSegments = 0;
+    if (b.holes && b.holes.length > 0) {
+      for (let hi = 0; hi < b.holes.length; hi += 1) {
+        const rawHole = b.holes[hi]!;
+        const hRing = isNormalizedRing(rawHole) ? rawHole : normalizeRing(rawHole);
+        if (hRing.length >= 3) {
+          if (!normalizedHoles) normalizedHoles = [];
+          normalizedHoles.push(hRing);
+          holeSegments += hRing.length;
+        }
+      }
+    }
+
     if (
       ox >= minX - 1e-6 &&
       ox <= maxX + 1e-6 &&
       oy >= minY - 1e-6 &&
       oy <= maxY + 1e-6 &&
-      pointInRing2D(observer, ring)
+      pointInPolygonWithHoles2D(observer, ring, normalizedHoles)
     ) {
       observerInsideOccluderIds.push(b.id);
       continue;
@@ -200,8 +214,9 @@ export function buildVisibilityIndex(
       minY,
       maxY,
       ring,
+      ...(normalizedHoles ? { holes: normalizedHoles } : {}),
     });
-    totalSegments += rn;
+    totalSegments += rn + holeSegments;
   }
 
   return {
@@ -359,79 +374,82 @@ function projectHorizon(
         occHorizonMax = oMax;
       }
 
-      const ring = occ.ring;
-      const rn = ring.length;
-      if (rn > vAngles.length) {
-        scratchVertAngles = new Float64Array(rn * 2);
-        vAngles = scratchVertAngles;
-      }
-
-      for (let i = 0; i < rn; i += 1) {
-        const v = ring[i]!;
-        vAngles[i] = Math.atan2(v.y - oy, v.x - ox);
-      }
-
-      for (let i = 0; i < rn; i += 1) {
-        const next = i + 1 === rn ? 0 : i + 1;
-        const a = ring[i]!;
-        const b = ring[next]!;
-        const sx = b.x - a.x;
-        const sy = b.y - a.y;
-        const lenSq = sx * sx + sy * sy;
-        if (lenSq <= EPS_SQ) continue;
-
-        const apx = ox - a.x;
-        const apy = oy - a.y;
-        let proj = (apx * sx + apy * sy) / lenSq;
-        if (proj < 0) proj = 0;
-        else if (proj > 1) proj = 1;
-        const cx = a.x + proj * sx - ox;
-        const cy = a.y + proj * sy - oy;
-        const minDistSq = cx * cx + cy * cy;
-        if (minDistSq > boundSq) continue;
-        const minDist = Math.sqrt(minDistSq);
-        if (minDist >= occHorizonMax) continue;
-
-        const qpx = a.x - ox;
-        const qpy = a.y - oy;
-        const numT = qpx * sy - qpy * sx;
-
-        const a1 = vAngles[i]!;
-        const a2 = vAngles[next]!;
-        let diff = a2 - a1;
-        if (diff > Math.PI) diff -= TWO_PI;
-        else if (diff < -Math.PI) diff += TWO_PI;
-
-        let firstIdx: number;
-        let steps: number;
-        const absDiff = diff < 0 ? -diff : diff;
-        if (absDiff >= Math.PI - 1e-4) {
-          firstIdx = 0;
-          steps = rayCount;
-        } else {
-          const startA = diff >= 0 ? a1 : a2;
-          firstIdx = Math.floor((startA + Math.PI) * invTwoPiRay) - 1;
-          steps = Math.min(rayCount, Math.ceil(absDiff * invTwoPiRay) + 3);
+      const holeCount = occ.holes ? occ.holes.length : 0;
+      for (let ringIdx = -1; ringIdx < holeCount; ringIdx += 1) {
+        const ring = ringIdx === -1 ? occ.ring : occ.holes![ringIdx]!;
+        const rn = ring.length;
+        if (rn > vAngles.length) {
+          scratchVertAngles = new Float64Array(rn * 2);
+          vAngles = scratchVertAngles;
         }
 
-        for (let k = 0; k < steps; k += 1) {
-          let ri = firstIdx + k;
-          if (ri < 0) ri += rayCount;
-          else if (ri >= rayCount) ri -= rayCount;
-          const curBest = bestT[ri]!;
-          if (minDist >= curBest) continue;
+        for (let i = 0; i < rn; i += 1) {
+          const v = ring[i]!;
+          vAngles[i] = Math.atan2(v.y - oy, v.x - ox);
+        }
 
-          const dx = rayCos[ri]!;
-          const dy = raySin[ri]!;
-          const denom = dx * sy - dy * sx;
-          if (denom > -EPS && denom < EPS) continue;
-          const invDenom = 1 / denom;
-          const t = numT * invDenom;
-          if (t < -EPS || t >= curBest) continue;
-          const u = (qpx * dy - qpy * dx) * invDenom;
-          if (u >= -EPS && u <= 1 + EPS) {
-            bestT[ri] = t < 0 ? 0 : t;
-            hitOccIdx[ri] = oi;
+        for (let i = 0; i < rn; i += 1) {
+          const next = i + 1 === rn ? 0 : i + 1;
+          const a = ring[i]!;
+          const b = ring[next]!;
+          const sx = b.x - a.x;
+          const sy = b.y - a.y;
+          const lenSq = sx * sx + sy * sy;
+          if (lenSq <= EPS_SQ) continue;
+
+          const apx = ox - a.x;
+          const apy = oy - a.y;
+          let proj = (apx * sx + apy * sy) / lenSq;
+          if (proj < 0) proj = 0;
+          else if (proj > 1) proj = 1;
+          const cx = a.x + proj * sx - ox;
+          const cy = a.y + proj * sy - oy;
+          const minDistSq = cx * cx + cy * cy;
+          if (minDistSq > boundSq) continue;
+          const minDist = Math.sqrt(minDistSq);
+          if (minDist >= occHorizonMax) continue;
+
+          const qpx = a.x - ox;
+          const qpy = a.y - oy;
+          const numT = qpx * sy - qpy * sx;
+
+          const a1 = vAngles[i]!;
+          const a2 = vAngles[next]!;
+          let diff = a2 - a1;
+          if (diff > Math.PI) diff -= TWO_PI;
+          else if (diff < -Math.PI) diff += TWO_PI;
+
+          let firstIdx: number;
+          let steps: number;
+          const absDiff = diff < 0 ? -diff : diff;
+          if (absDiff >= Math.PI - 1e-4) {
+            firstIdx = 0;
+            steps = rayCount;
+          } else {
+            const startA = diff >= 0 ? a1 : a2;
+            firstIdx = Math.floor((startA + Math.PI) * invTwoPiRay) - 1;
+            steps = Math.min(rayCount, Math.ceil(absDiff * invTwoPiRay) + 3);
+          }
+
+          for (let k = 0; k < steps; k += 1) {
+            let ri = firstIdx + k;
+            if (ri < 0) ri += rayCount;
+            else if (ri >= rayCount) ri -= rayCount;
+            const curBest = bestT[ri]!;
+            if (minDist >= curBest) continue;
+
+            const dx = rayCos[ri]!;
+            const dy = raySin[ri]!;
+            const denom = dx * sy - dy * sx;
+            if (denom > -EPS && denom < EPS) continue;
+            const invDenom = 1 / denom;
+            const t = numT * invDenom;
+            if (t < -EPS || t >= curBest) continue;
+            const u = (qpx * dy - qpy * dx) * invDenom;
+            if (u >= -EPS && u <= 1 + EPS) {
+              bestT[ri] = t < 0 ? 0 : t;
+              hitOccIdx[ri] = oi;
+            }
           }
         }
       }
@@ -700,34 +718,38 @@ function evalOccluder25D(
   if (occ.maxX < rayMinX || occ.minX > rayMaxX || occ.maxY < rayMinY || occ.minY > rayMaxY) {
     return -Infinity;
   }
-  const ring = occ.ring;
-  const rn = ring.length;
   const effectiveH = occ.heightM > 0 ? occ.heightM : index.defaultOccluderHeightM;
   let best = -Infinity;
+  const holeCount = occ.holes ? occ.holes.length : 0;
 
-  for (let i = 0; i < rn; i += 1) {
-    const a = ring[i]!;
-    const b = ring[i + 1 === rn ? 0 : i + 1]!;
-    const sx = b.x - a.x;
-    const sy = b.y - a.y;
-    const denom = ux * sy - uy * sx;
-    if (denom > -EPS && denom < EPS) continue;
-    const qpx = a.x - ox;
-    const qpy = a.y - oy;
-    const invDenom = 1 / denom;
-    const t = (qpx * sy - qpy * sx) * invDenom;
-    if (t <= 1e-4 || t >= distanceM - 1e-4) continue;
-    const u = (qpx * uy - qpy * ux) * invDenom;
-    if (u < -EPS || u > 1 + EPS) continue;
+  for (let ringIdx = -1; ringIdx < holeCount; ringIdx += 1) {
+    const ring = ringIdx === -1 ? occ.ring : occ.holes![ringIdx]!;
+    const rn = ring.length;
+    for (let i = 0; i < rn; i += 1) {
+      const a = ring[i]!;
+      const b = ring[i + 1 === rn ? 0 : i + 1]!;
+      const sx = b.x - a.x;
+      const sy = b.y - a.y;
+      const denom = ux * sy - uy * sx;
+      if (denom > -EPS && denom < EPS) continue;
+      const qpx = a.x - ox;
+      const qpy = a.y - oy;
+      const invDenom = 1 / denom;
+      const t = (qpx * sy - qpy * sx) * invDenom;
+      if (t <= 1e-4 || t >= distanceM - 1e-4) continue;
+      const u = (qpx * uy - qpy * ux) * invDenom;
+      if (u < -EPS || u > 1 + EPS) continue;
 
-    if (Number.isNaN(occ.baseElevationM)) {
-      occ.baseElevationM = index.groundElevationAt
-        ? index.groundElevationAt((occ.minX + occ.maxX) * 0.5, (occ.minY + occ.maxY) * 0.5)
-        : index.observerGroundElevationM;
+      if (Number.isNaN(occ.baseElevationM)) {
+        const sampled = index.groundElevationAt
+          ? index.groundElevationAt((occ.minX + occ.maxX) * 0.5, (occ.minY + occ.maxY) * 0.5)
+          : index.observerGroundElevationM;
+        occ.baseElevationM = Number.isFinite(sampled) ? sampled : index.observerGroundElevationM;
+      }
+      const obsTopZ = occ.baseElevationM + effectiveH;
+      const obsAngleDeg = (Math.atan2(obsTopZ - eyeZ, t) * 180) / Math.PI;
+      if (obsAngleDeg > best) best = obsAngleDeg;
     }
-    const obsTopZ = occ.baseElevationM + effectiveH;
-    const obsAngleDeg = (Math.atan2(obsTopZ - eyeZ, t) * 180) / Math.PI;
-    if (obsAngleDeg > best) best = obsAngleDeg;
   }
   return best;
 }

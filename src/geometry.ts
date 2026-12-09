@@ -137,8 +137,29 @@ export function raySegmentIntersect(
   return null;
 }
 
-/** Shoelace polygon area in square meters (always non-negative). */
-export function ringArea2D(vertices: readonly Point2D[]): number {
+/**
+ * Point-in-polygon check supporting optional interior hole rings (e.g., courtyards).
+ * Returns `true` only when `pt` is inside `ring` and not inside any hole ring.
+ */
+export function pointInPolygonWithHoles2D(
+  pt: Point2D,
+  ring: readonly Point2D[],
+  holes?: readonly (readonly Point2D[])[],
+): boolean {
+  if (!pointInRing2D(pt, ring)) return false;
+  if (holes) {
+    for (let i = 0; i < holes.length; i += 1) {
+      if (pointInRing2D(pt, holes[i]!)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Signed Shoelace polygon area in square meters.
+ * Positive values indicate counter-clockwise (CCW) winding; negative values indicate clockwise (CW) winding.
+ */
+export function signedRingArea2D(vertices: readonly Point2D[]): number {
   const n = vertices.length;
   if (n < 3) return 0;
   let sum = 0;
@@ -147,5 +168,10 @@ export function ringArea2D(vertices: readonly Point2D[]): number {
     const b = vertices[(i + 1) % n]!;
     sum += a.x * b.y - b.x * a.y;
   }
-  return Math.abs(sum) * 0.5;
+  return sum * 0.5;
+}
+
+/** Shoelace polygon area in square meters (always non-negative). */
+export function ringArea2D(vertices: readonly Point2D[]): number {
+  return Math.abs(signedRingArea2D(vertices));
 }

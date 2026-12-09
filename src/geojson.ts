@@ -98,17 +98,38 @@ function defaultExtractBaseElevation(feature: GeoJSONFeature): number | undefine
   return undefined;
 }
 
-function projectExteriorRing(
+function projectRing(
   positions: readonly GeoJSONPosition[],
   projection: LocalProjection,
 ): readonly Point2D[] {
   const raw: Point2D[] = [];
   for (let i = 0; i < positions.length; i += 1) {
     const pos = positions[i]!;
-    if (pos.length < 2) continue;
-    raw.push(projection.project(pos[0], pos[1]));
+    if (!Array.isArray(pos) || pos.length < 2) return [];
+    const lng = pos[0];
+    const lat = pos[1];
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return [];
+    raw.push(projection.project(lng, lat));
   }
   return normalizeRing(raw);
+}
+
+function projectHoleRings(
+  rings: readonly (readonly GeoJSONPosition[])[],
+  projection: LocalProjection,
+): (readonly Point2D[])[] | undefined {
+  if (rings.length <= 1) return undefined;
+  let holes: (readonly Point2D[])[] | undefined;
+  for (let i = 1; i < rings.length; i += 1) {
+    const rawHole = rings[i];
+    if (!rawHole) continue;
+    const projected = projectRing(rawHole, projection);
+    if (projected.length >= 3) {
+      if (!holes) holes = [];
+      holes.push(projected);
+    }
+  }
+  return holes;
 }
 
 function isPolygonGeometry(geom: GeoJSONFeature["geometry"]): geom is GeoJSONPolygon {
@@ -162,23 +183,28 @@ export function occludersFromGeoJSON(
     if (isPolygonGeometry(geom)) {
       const exterior = geom.coordinates[0];
       if (!exterior) continue;
-      const ring = projectExteriorRing(exterior, projection);
+      const ring = projectRing(exterior, projection);
       if (ring.length < 3) continue;
+      const holes = projectHoleRings(geom.coordinates, projection);
       out.push({
         id: baseId,
         ring,
+        ...(holes ? { holes } : {}),
         heightM,
         ...(baseElevationM !== undefined ? { baseElevationM } : {}),
       });
     } else if (isMultiPolygonGeometry(geom)) {
       for (let pi = 0; pi < geom.coordinates.length; pi += 1) {
-        const exterior = geom.coordinates[pi]?.[0];
-        if (!exterior) continue;
-        const ring = projectExteriorRing(exterior, projection);
+        const polyRings = geom.coordinates[pi];
+        const exterior = polyRings?.[0];
+        if (!polyRings || !exterior) continue;
+        const ring = projectRing(exterior, projection);
         if (ring.length < 3) continue;
+        const holes = projectHoleRings(polyRings, projection);
         out.push({
           id: geom.coordinates.length === 1 ? baseId : `${baseId}-part-${pi}`,
           ring,
+          ...(holes ? { holes } : {}),
           heightM,
           ...(baseElevationM !== undefined ? { baseElevationM } : {}),
         });
@@ -190,7 +216,8 @@ export function occludersFromGeoJSON(
 }
 
 /**
- * Convert an `IsovistPolygon` back into a valid RFC 7946 closed GeoJSON `Feature<Polygon>`.
+ * Convert an `IsovistPolygon` back into a valid RFC 7946 closed GeoJSON `Feature<Polygon>`
+ * with guaranteed counter-clockwise (right-hand rule) exterior ring winding.
  */
 export function isovistToGeoJSONFeature(
   isovist: IsovistPolygon,
@@ -203,7 +230,17 @@ export function isovistToGeoJSONFeature(
     const ll = projection.unproject(v.x, v.y);
     ring.push([ll.lng, ll.lat]);
   }
-  if (ring.length > 0) {
+  // Enforce RFC 7946 Section 3.1.6 counter-clockwise exterior ring winding.
+  if (ring.length >= 3) {
+    let signedTwiceArea = 0;
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % ring.length]!;
+      signedTwiceArea += a[0] * b[1] - b[0] * a[1];
+    }
+    if (signedTwiceArea < 0) {
+      ring.reverse();
+    }
     const first = ring[0]!;
     ring.push([first[0], first[1]]);
   }

@@ -26,6 +26,8 @@ export interface Occluder25D {
   readonly id: string;
   /** Exterior polygon ring in local meters (optional duplicate closing vertex is handled automatically). */
   readonly ring: readonly Point2D[];
+  /** Optional interior hole rings in local meters (e.g., open courtyards inside perimeter buildings). */
+  readonly holes?: readonly (readonly Point2D[])[];
   /**
    * Above-ground height in meters.
    *
@@ -143,6 +145,7 @@ export interface IndexedOccluder {
   readonly minY: number;
   readonly maxY: number;
   readonly ring: readonly Point2D[];
+  readonly holes?: readonly (readonly Point2D[])[];
 }
 
 /** Internal uniform grid built lazily for O(sqrt(N)) Amanatides-Woo 2D Grid DDA traversal. */

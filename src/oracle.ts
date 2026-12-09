@@ -12,6 +12,7 @@ import {
   TWO_PI,
   normalizeAngleRad,
   normalizeRing,
+  pointInPolygonWithHoles2D,
   pointInRing2D,
   radToCompassDeg,
   raySegmentIntersect,
@@ -86,7 +87,18 @@ function activeSegments(
       continue;
     }
 
-    if (pointInRing2D(observer, verts)) {
+    let holes: (readonly Point2D[])[] | undefined;
+    if (occ.holes && occ.holes.length > 0) {
+      for (const rawHole of occ.holes) {
+        const hVerts = normalizeRing(rawHole);
+        if (hVerts.length >= 3) {
+          if (!holes) holes = [];
+          holes.push(hVerts);
+        }
+      }
+    }
+
+    if (pointInPolygonWithHoles2D(observer, verts, holes)) {
       insideIds.push(occ.id);
       continue;
     }
@@ -95,19 +107,22 @@ function activeSegments(
       occ.baseElevationM !== undefined && Number.isFinite(occ.baseElevationM)
         ? occ.baseElevationM
         : defaultBaseElevationM;
-    for (let i = 0; i < verts.length; i += 1) {
-      const a = verts[i]!;
-      const b = verts[(i + 1) % verts.length]!;
-      if (Math.hypot(b.x - a.x, b.y - a.y) <= EPS) continue;
-      segments.push({
-        occluderId: occ.id,
-        heightM: occ.heightM,
-        baseElevationM,
-        ax: a.x,
-        ay: a.y,
-        bx: b.x,
-        by: b.y,
-      });
+    const allRings = holes ? [verts, ...holes] : [verts];
+    for (const r of allRings) {
+      for (let i = 0; i < r.length; i += 1) {
+        const a = r[i]!;
+        const b = r[(i + 1) % r.length]!;
+        if (Math.hypot(b.x - a.x, b.y - a.y) <= EPS) continue;
+        segments.push({
+          occluderId: occ.id,
+          heightM: occ.heightM,
+          baseElevationM,
+          ax: a.x,
+          ay: a.y,
+          bx: b.x,
+          by: b.y,
+        });
+      }
     }
   }
   return { segments, insideIds };
@@ -147,17 +162,20 @@ export function computeReferenceIsovist(
       if (insideSet.has(occ.id)) continue;
       if (occ.heightM > 0 && occ.heightM < eyeHeightM) continue;
       const verts = normalizeRing(occ.ring);
-      for (const v of verts) {
-        const dx = v.x - observer.x;
-        const dy = v.y - observer.y;
-        const d = Math.hypot(dx, dy);
-        if (d <= EPS || d > radiusM + 1) continue;
-        const theta = Math.atan2(dy, dx);
-        rawAngles.push(
-          normalizeAngleRad(theta - RAY_PERTURB_RAD),
-          normalizeAngleRad(theta),
-          normalizeAngleRad(theta + RAY_PERTURB_RAD),
-        );
+      const holeRings = occ.holes ? occ.holes.map(normalizeRing) : [];
+      for (const r of [verts, ...holeRings]) {
+        for (const v of r) {
+          const dx = v.x - observer.x;
+          const dy = v.y - observer.y;
+          const d = Math.hypot(dx, dy);
+          if (d <= EPS || d > radiusM + 1) continue;
+          const theta = Math.atan2(dy, dx);
+          rawAngles.push(
+            normalizeAngleRad(theta - RAY_PERTURB_RAD),
+            normalizeAngleRad(theta),
+            normalizeAngleRad(theta + RAY_PERTURB_RAD),
+          );
+        }
       }
     }
   }
