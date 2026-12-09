@@ -7,10 +7,10 @@ Runs identically in Node.js, browsers, Bun, Deno, and edge runtimes. Computes su
 ## Features
 
 - **Zero runtime dependencies** — pure standard ES2022 TypeScript with strict typing (`ESM` + `CJS` + `.d.ts` + source maps).
-- **Immune to messy urban geometry** — handles overlapping, touching, concave, and non-simple building polygons cleanly without balanced-BST sweep fragility.
+- **Immune to messy urban geometry** — handles overlapping, touching, concave, non-simple, and interior courtyard-hole building polygons cleanly without balanced-BST sweep fragility.
 - **Single-pass dual-range isovists** — computes near and far visibility polygons (e.g., `250 m` and `500 m`) in one horizon pass with exact mathematical containment (`near ⊆ far`).
 - **2.5D skyline & terrain visibility** — classifies targets as `directly_visible`, `visible_above_skyline`, `occluded`, or `out_of_range`, reporting visible vertical clearance in meters using lazy Amanatides-Woo 2D Grid DDA traversal and lazy terrain elevation callbacks.
-- **WGS84 GeoJSON adapters** — projects RFC 7946 `Polygon` and `MultiPolygon` building layers to local Cartesian meters and exports closed GeoJSON visibility features.
+- **WGS84 GeoJSON adapters** — projects RFC 7946 `Polygon` and `MultiPolygon` building layers (including interior courtyard holes) to local Cartesian meters and exports right-hand-rule CCW GeoJSON directly assignable to `@types/geojson` and MapLibre GL JS with zero casts.
 - **Independent reference oracle** — includes a transparent brute-force 2D/2.5D oracle and geometric invariant checker (`@kviria/isovist/oracle`) to verify radial bounds, zero wall-piercing, CCW winding, area consistency, and dual-range nesting.
 
 ## Architecture
