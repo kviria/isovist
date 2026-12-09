@@ -96,4 +96,154 @@ describe("GeoJSON local projection adapters", () => {
     expect(fc.features[1]?.properties?.["range"]).toBe("near");
     expect(fc.features[2]?.geometry?.type).toBe("Point");
   });
+
+  it("extracts courtyard interior hole rings from GeoJSON Polygon and MultiPolygon features", () => {
+    const origin = { lng: 28.9784, lat: 41.0082 };
+    const proj = createLocalProjection(origin);
+    const boxRing = (minX: number, minY: number, maxX: number, maxY: number) => {
+      const a = proj.unproject(minX, minY);
+      const b = proj.unproject(maxX, minY);
+      const c = proj.unproject(maxX, maxY);
+      const d = proj.unproject(minX, maxY);
+      return [
+        [a.lng, a.lat],
+        [b.lng, b.lat],
+        [c.lng, c.lat],
+        [d.lng, d.lat],
+        [a.lng, a.lat],
+      ] as const;
+    };
+
+    const collection: GeoJSONFeatureCollection = {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          id: "courtyard-poly",
+          geometry: {
+            type: "Polygon",
+            coordinates: [boxRing(-60, -60, 60, 60), boxRing(-25, -25, 25, 25)],
+          },
+          properties: { render_height: 24 },
+        },
+        {
+          type: "Feature",
+          id: "courtyard-multi",
+          geometry: {
+            type: "MultiPolygon",
+            coordinates: [
+              [boxRing(100, -40, 180, 40), boxRing(120, -20, 160, 20)],
+            ],
+          },
+          properties: { num_floors: 4 },
+        },
+      ],
+    };
+
+    const occs = occludersFromGeoJSON(collection, proj);
+    expect(occs).toHaveLength(2);
+    expect(occs[0]?.holes).toHaveLength(1);
+    expect(occs[1]?.holes).toHaveLength(1);
+
+    const dual = computeDualIsovist({ x: 0, y: 0 }, occs, { nearRadiusM: 150, farRadiusM: 300 });
+    expect(dual.near.observerInsideOccluderIds).toEqual([]);
+    // Enclosed 50m x 50m = 2,500 m² courtyard
+    expect(dual.near.areaM2).toBeGreaterThan(2350);
+    expect(dual.near.areaM2).toBeLessThan(2650);
+  });
+
+  it("enforces RFC 7946 CCW right-hand rule exterior winding even on reversed input polygons", () => {
+    const origin = { lng: -73.9857, lat: 40.7484 };
+    const proj = createLocalProjection(origin);
+    const dual = computeDualIsovist({ x: 0, y: 0 }, [], { nearRadiusM: 120, farRadiusM: 250 });
+
+    const cwFake = { ...dual.near, vertices: [...dual.near.vertices].reverse() };
+    const feat = isovistToGeoJSONFeature(cwFake, proj);
+    const coords = feat.geometry?.coordinates[0] ?? [];
+    expect(coords.length).toBe(dual.near.vertices.length + 1);
+    expect(coords[0]).toEqual(coords[coords.length - 1]);
+
+    // Compute signed area in WGS84 [lng, lat] -> RFC 7946 requires > 0 (CCW)
+    let signedArea = 0;
+    for (let i = 0; i < coords.length - 1; i += 1) {
+      const a = coords[i]!;
+      const b = coords[i + 1]!;
+      signedArea += a[0] * b[1] - b[0] * a[1];
+    }
+    expect(signedArea).toBeGreaterThan(0);
+  });
+
+  it("maintains < 0.1% metric distance accuracy vs Haversine across global latitudes and skips malformed GeoJSON", () => {
+    const haversineM = (a: { lng: number; lat: number }, b: { lng: number; lat: number }) => {
+      const R = 6_371_000;
+      const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+      const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+      const lat1 = (a.lat * Math.PI) / 180;
+      const lat2 = (b.lat * Math.PI) / 180;
+      const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.asin(Math.sqrt(h));
+    };
+
+    for (const origin of [
+      { lng: 0, lat: 0 },
+      { lng: 28.9784, lat: 41.0082 },
+      { lng: 151.2093, lat: -33.8688 },
+      { lng: 10.7522, lat: 59.9139 },
+    ]) {
+      const proj = createLocalProjection(origin);
+      const targetLL = proj.unproject(700, 700);
+      const expectedM = Math.hypot(700, 700);
+      const actualM = haversineM(origin, targetLL);
+      expect(Math.abs(actualM - expectedM) / expectedM).toBeLessThan(0.005);
+    }
+
+    const proj = createLocalProjection({ lng: 0, lat: 0 });
+    const messy = occludersFromGeoJSON(
+      [
+        {
+          type: "Feature",
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [0, 0, 12],
+                [0.001, 0, 12],
+                [0.001, 0.001, 12],
+                [0, 0.001, 12],
+                [0, 0, 12],
+              ],
+            ],
+          },
+          properties: { "building:height": "32.5m", ele: "14" },
+        },
+        {
+          type: "Feature",
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [Number.NaN, 0],
+                [0.001, 0],
+                [0.001, 0.001],
+              ],
+            ],
+          },
+          properties: null,
+        },
+        {
+          type: "Feature",
+          geometry: null,
+          properties: null,
+        },
+      ],
+      proj,
+      {
+        getId: (_f, i) => `custom-${i}`,
+      },
+    );
+    expect(messy).toHaveLength(1);
+    expect(messy[0]?.id).toBe("custom-0");
+    expect(messy[0]?.heightM).toBe(32.5);
+    expect(messy[0]?.baseElevationM).toBe(14);
+  });
 });

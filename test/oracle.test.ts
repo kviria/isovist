@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  pointInPolygonWithHoles2D,
   pointInRing2D,
   radToCompassDeg,
   raySegmentIntersect,
   ringArea2D,
+  signedRingArea2D,
 } from "../src/geometry.js";
 import {
   checkIsovistInvariants,
@@ -274,5 +276,93 @@ describe("2D/2.5D reference oracle and geometric invariants", () => {
         ),
       ).toBe(true);
     }
+  });
+
+  it("handles horizontal ray passing through diamond vertices, CW vs CCW rings, and signedRingArea2D", () => {
+    const ccwDiamond: Point2D[] = [
+      { x: 0, y: -10 },
+      { x: 10, y: 0 },
+      { x: 0, y: 10 },
+      { x: -10, y: 0 },
+    ];
+    const cwDiamond = [...ccwDiamond].reverse();
+    expect(signedRingArea2D(ccwDiamond)).toBeCloseTo(200, 8);
+    expect(signedRingArea2D(cwDiamond)).toBeCloseTo(-200, 8);
+    expect(ringArea2D(cwDiamond)).toBeCloseTo(200, 8);
+
+    for (const poly of [ccwDiamond, cwDiamond]) {
+      expect(pointInRing2D({ x: 0, y: 0 }, poly)).toBe(true);
+      expect(pointInRing2D({ x: -5, y: 0 }, poly)).toBe(true);
+      expect(pointInRing2D({ x: 10, y: 0 }, poly)).toBe(true);
+      expect(pointInRing2D({ x: -15, y: 0 }, poly)).toBe(false);
+      expect(pointInRing2D({ x: 15, y: 0 }, poly)).toBe(false);
+    }
+  });
+
+  it("supports courtyard holes in oracle 2D/2.5D checks and pointInPolygonWithHoles2D", () => {
+    const outer = boxOccluder("courtyard", -50, -50, 50, 50, 25).ring;
+    const hole = boxOccluder("hole", -20, -20, 20, 20, 25).ring;
+    expect(pointInPolygonWithHoles2D({ x: 0, y: 0 }, outer, [hole])).toBe(false);
+    expect(pointInPolygonWithHoles2D({ x: 35, y: 0 }, outer, [hole])).toBe(true);
+
+    const courtyard: Occluder25D = { id: "courtyard", heightM: 25, ring: outer, holes: [hole] };
+    const refNear = computeReferenceIsovist({ x: 0, y: 0 }, [courtyard], 100);
+    const refFar = computeReferenceIsovist({ x: 0, y: 0 }, [courtyard], 300);
+    expect(refNear.observerInsideOccluderIds).toEqual([]);
+    expect(refNear.areaM2).toBeCloseTo(1600, -1);
+    expect(checkIsovistInvariants({ x: 0, y: 0 }, [courtyard], refNear, refFar)).toEqual([]);
+
+    const los2d = checkPointVisibility2D({ x: 0, y: 0 }, { x: 80, y: 0 }, [courtyard], 300);
+    expect(los2d.visible).toBe(false);
+    expect(los2d.blockingOccluderId).toBe("courtyard");
+    expect(los2d.blockingDistanceM).toBeCloseTo(20, 4);
+
+    // excludeOccluderIds, zero-distance, and out-of-range checks in checkPointVisibility2D
+    expect(
+      checkPointVisibility2D({ x: 0, y: 0 }, { x: 80, y: 0 }, [courtyard], 300, {
+        excludeOccluderIds: ["courtyard"],
+      }).visible,
+    ).toBe(true);
+    expect(checkPointVisibility2D({ x: 0, y: 0 }, { x: 0, y: 0 }, [courtyard], 300).visible).toBe(true);
+    expect(checkPointVisibility2D({ x: 0, y: 0 }, { x: 400, y: 0 }, [], 300).visible).toBe(false);
+  });
+
+  it("flags every checkIsovistInvariants fault class (range order, NaN, radius overrun, openness, nesting)", () => {
+    const origin: Point2D = { x: 0, y: 0 };
+    const iso250 = computeReferenceIsovist(origin, [], 250, { rayCount: 36 });
+    const iso500 = computeReferenceIsovist(origin, [], 500, { rayCount: 36 });
+
+    expect(checkIsovistInvariants(origin, [], iso500, iso250).some((m) => m.includes("range order"))).toBe(true);
+    expect(
+      checkIsovistInvariants(origin, [], { ...iso250, vertices: [{ x: 0, y: 0 }] }, iso500).some((m) =>
+        m.includes("fewer than 3"),
+      ),
+    ).toBe(true);
+    expect(
+      checkIsovistInvariants(
+        origin,
+        [],
+        { ...iso250, vertices: iso250.vertices.map((v, i) => (i === 0 ? { x: Number.NaN, y: 0 } : v)) },
+        iso500,
+      ).some((m) => m.includes("non-finite")),
+    ).toBe(true);
+    expect(
+      checkIsovistInvariants(
+        origin,
+        [],
+        { ...iso250, vertices: iso250.vertices.map((v, i) => (i === 0 ? { x: 400, y: 0 } : v)) },
+        iso500,
+      ).some((m) => m.includes("exceeds radiusM")),
+    ).toBe(true);
+    expect(
+      checkIsovistInvariants(origin, [], { ...iso250, opennessRatio: 0.2 }, iso500).some((m) =>
+        m.includes("opennessRatio"),
+      ),
+    ).toBe(true);
+    expect(
+      checkIsovistInvariants(origin, [], { ...iso250, maxSightlineM: 999 }, iso500).some((m) =>
+        m.includes("maxSightlineM"),
+      ),
+    ).toBe(true);
   });
 });
