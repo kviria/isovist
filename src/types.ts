@@ -238,36 +238,65 @@ export interface Visibility2DOptions {
   readonly excludeOccluderIds?: readonly string[];
 }
 
-/** Minimal RFC 7946 GeoJSON structural types (zero external type dependencies). */
-export type GeoJSONPosition = readonly [number, number] | readonly [number, number, number];
+/** Minimal RFC 7946 GeoJSON structural types compatible with `@types/geojson` and MapLibre GL JS (zero external dependencies). */
+export type GeoJSONPosition = number[];
+export type ReadonlyGeoJSONPosition = readonly number[];
 
 export interface GeoJSONPoint {
-  readonly type: "Point";
-  readonly coordinates: GeoJSONPosition;
+  type: "Point";
+  coordinates: GeoJSONPosition;
 }
 
 export interface GeoJSONPolygon {
-  readonly type: "Polygon";
-  readonly coordinates: readonly (readonly GeoJSONPosition[])[];
+  type: "Polygon";
+  coordinates: GeoJSONPosition[][];
 }
 
 export interface GeoJSONMultiPolygon {
-  readonly type: "MultiPolygon";
-  readonly coordinates: readonly (readonly (readonly GeoJSONPosition[])[])[];
+  type: "MultiPolygon";
+  coordinates: GeoJSONPosition[][][];
 }
 
-export type GeoJSONGeometry = GeoJSONPoint | GeoJSONPolygon | GeoJSONMultiPolygon | { readonly type: string };
+export type GeoJSONGeometry = GeoJSONPoint | GeoJSONPolygon | GeoJSONMultiPolygon | { type: string };
 
 export interface GeoJSONFeature<G extends GeoJSONGeometry = GeoJSONGeometry> {
+  type: "Feature";
+  id?: string | number;
+  geometry: G;
+  properties: Record<string, unknown>;
+}
+
+export interface GeoJSONFeatureCollection<G extends GeoJSONGeometry = GeoJSONGeometry> {
+  type: "FeatureCollection";
+  features: GeoJSONFeature<G>[];
+}
+
+/** Permissive read-only GeoJSON input types accepted by `occludersFromGeoJSON`. */
+export interface GeoJSONInputPolygon {
+  readonly type: "Polygon";
+  readonly coordinates: readonly (readonly ReadonlyGeoJSONPosition[])[];
+}
+
+export interface GeoJSONInputMultiPolygon {
+  readonly type: "MultiPolygon";
+  readonly coordinates: readonly (readonly (readonly ReadonlyGeoJSONPosition[])[])[];
+}
+
+export type GeoJSONInputGeometry =
+  | GeoJSONInputPolygon
+  | GeoJSONInputMultiPolygon
+  | { readonly type: string; readonly coordinates?: unknown; readonly geometries?: unknown };
+
+export interface GeoJSONInputFeature<G extends GeoJSONInputGeometry = GeoJSONInputGeometry> {
   readonly type: "Feature";
   readonly id?: string | number | null;
   readonly geometry: G | null;
   readonly properties: Readonly<Record<string, unknown>> | null;
 }
 
-export interface GeoJSONFeatureCollection<G extends GeoJSONGeometry = GeoJSONGeometry> {
+export interface GeoJSONInputFeatureCollection<G extends GeoJSONInputGeometry = GeoJSONInputGeometry> {
   readonly type: "FeatureCollection";
-  readonly features: readonly GeoJSONFeature<G>[];
+  readonly features: readonly GeoJSONInputFeature<G>[];
 }
 
 /** Tangent-plane equirectangular projection centered at an urban origin. */
@@ -286,9 +315,9 @@ export interface GeoJSONOccluderOptions {
   /** Fallback height (meters) when no height property exists (`0` marks unknown height). Default: `0`. */
   readonly defaultHeightM?: number;
   /** Custom height extractor overriding default property lookup (`heightM`, `height`, `render_height`, `levels`). */
-  readonly getHeight?: (feature: GeoJSONFeature) => number | null | undefined;
+  readonly getHeight?: (feature: GeoJSONInputFeature) => number | null | undefined;
   /** Custom ground elevation extractor overriding default property lookup (`baseElevationM`, `elevation`). */
-  readonly getBaseElevation?: (feature: GeoJSONFeature) => number | null | undefined;
+  readonly getBaseElevation?: (feature: GeoJSONInputFeature) => number | null | undefined;
   /** Custom ID extractor overriding `feature.id` / `properties.id`. */
-  readonly getId?: (feature: GeoJSONFeature, index: number) => string;
+  readonly getId?: (feature: GeoJSONInputFeature, index: number) => string;
 }

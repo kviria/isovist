@@ -7,7 +7,7 @@ import {
   occludersFromGeoJSON,
 } from "../src/geojson.js";
 import { computeDualIsovist } from "../src/kernel.js";
-import type { GeoJSONFeatureCollection } from "../src/types.js";
+import type { GeoJSONInputFeatureCollection } from "../src/types.js";
 
 describe("GeoJSON local projection adapters", () => {
   it("round-trips WGS84 coordinates to local meters accurately", () => {
@@ -47,7 +47,7 @@ describe("GeoJSON local projection adapters", () => {
       ] as const;
     };
 
-    const collection: GeoJSONFeatureCollection = {
+    const collection: GeoJSONInputFeatureCollection = {
       type: "FeatureCollection",
       features: [
         {
@@ -114,7 +114,7 @@ describe("GeoJSON local projection adapters", () => {
       ] as const;
     };
 
-    const collection: GeoJSONFeatureCollection = {
+    const collection: GeoJSONInputFeatureCollection = {
       type: "FeatureCollection",
       features: [
         {
@@ -168,7 +168,7 @@ describe("GeoJSON local projection adapters", () => {
     for (let i = 0; i < coords.length - 1; i += 1) {
       const a = coords[i]!;
       const b = coords[i + 1]!;
-      signedArea += a[0] * b[1] - b[0] * a[1];
+      signedArea += a[0]! * b[1]! - b[0]! * a[1]!;
     }
     expect(signedArea).toBeGreaterThan(0);
   });

@@ -10,16 +10,19 @@ import type {
   DualIsovistResult,
   GeoJSONFeature,
   GeoJSONFeatureCollection,
-  GeoJSONMultiPolygon,
+  GeoJSONInputFeature,
+  GeoJSONInputFeatureCollection,
+  GeoJSONInputMultiPolygon,
+  GeoJSONInputPolygon,
   GeoJSONOccluderOptions,
   GeoJSONPoint,
   GeoJSONPolygon,
-  GeoJSONPosition,
   IsovistPolygon,
   LocalProjection,
   LonLat,
   Occluder25D,
   Point2D,
+  ReadonlyGeoJSONPosition,
 } from "./types.js";
 
 /** Mean meridional meters per degree of latitude (WGS84). */
@@ -73,7 +76,7 @@ function readNumericProp(props: Readonly<Record<string, unknown>> | null, key: s
 }
 
 function defaultExtractHeight(
-  feature: GeoJSONFeature,
+  feature: GeoJSONInputFeature,
   metersPerLevel: number,
   defaultHeightM: number,
 ): number {
@@ -89,7 +92,7 @@ function defaultExtractHeight(
   return defaultHeightM;
 }
 
-function defaultExtractBaseElevation(feature: GeoJSONFeature): number | undefined {
+function defaultExtractBaseElevation(feature: GeoJSONInputFeature): number | undefined {
   const props = feature.properties;
   for (const key of ["baseElevationM", "base_elevation", "elevation", "ele"]) {
     const val = readNumericProp(props, key);
@@ -99,15 +102,15 @@ function defaultExtractBaseElevation(feature: GeoJSONFeature): number | undefine
 }
 
 function projectRing(
-  positions: readonly GeoJSONPosition[],
+  positions: readonly ReadonlyGeoJSONPosition[],
   projection: LocalProjection,
 ): readonly Point2D[] {
   const raw: Point2D[] = [];
   for (let i = 0; i < positions.length; i += 1) {
     const pos = positions[i]!;
     if (!Array.isArray(pos) || pos.length < 2) return [];
-    const lng = pos[0];
-    const lat = pos[1];
+    const lng = pos[0]!;
+    const lat = pos[1]!;
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) return [];
     raw.push(projection.project(lng, lat));
   }
@@ -115,7 +118,7 @@ function projectRing(
 }
 
 function projectHoleRings(
-  rings: readonly (readonly GeoJSONPosition[])[],
+  rings: readonly (readonly ReadonlyGeoJSONPosition[])[],
   projection: LocalProjection,
 ): (readonly Point2D[])[] | undefined {
   if (rings.length <= 1) return undefined;
@@ -132,11 +135,11 @@ function projectHoleRings(
   return holes;
 }
 
-function isPolygonGeometry(geom: GeoJSONFeature["geometry"]): geom is GeoJSONPolygon {
+function isPolygonGeometry(geom: GeoJSONInputFeature["geometry"]): geom is GeoJSONInputPolygon {
   return geom !== null && geom.type === "Polygon" && "coordinates" in geom;
 }
 
-function isMultiPolygonGeometry(geom: GeoJSONFeature["geometry"]): geom is GeoJSONMultiPolygon {
+function isMultiPolygonGeometry(geom: GeoJSONInputFeature["geometry"]): geom is GeoJSONInputMultiPolygon {
   return geom !== null && geom.type === "MultiPolygon" && "coordinates" in geom;
 }
 
@@ -145,11 +148,11 @@ function isMultiPolygonGeometry(geom: GeoJSONFeature["geometry"]): geom is GeoJS
  * `Occluder25D[]` ready for `computeDualIsovist` / `computeIsovist`.
  */
 export function occludersFromGeoJSON(
-  input: GeoJSONFeatureCollection | readonly GeoJSONFeature[],
+  input: GeoJSONInputFeatureCollection | readonly GeoJSONInputFeature[],
   projection: LocalProjection,
   options?: GeoJSONOccluderOptions,
 ): Occluder25D[] {
-  const features = Array.isArray(input) ? input : (input as GeoJSONFeatureCollection).features;
+  const features = Array.isArray(input) ? input : (input as GeoJSONInputFeatureCollection).features;
   const metersPerLevel = options?.metersPerLevel ?? DEFAULT_METERS_PER_LEVEL;
   const defaultHeightM = options?.defaultHeightM ?? 0;
 
@@ -224,7 +227,7 @@ export function isovistToGeoJSONFeature(
   projection: LocalProjection,
   extraProperties?: Readonly<Record<string, unknown>>,
 ): GeoJSONFeature<GeoJSONPolygon> {
-  const ring: [number, number][] = [];
+  const ring: number[][] = [];
   for (let i = 0; i < isovist.vertices.length; i += 1) {
     const v = isovist.vertices[i]!;
     const ll = projection.unproject(v.x, v.y);
@@ -236,13 +239,13 @@ export function isovistToGeoJSONFeature(
     for (let i = 0; i < ring.length; i += 1) {
       const a = ring[i]!;
       const b = ring[(i + 1) % ring.length]!;
-      signedTwiceArea += a[0] * b[1] - b[0] * a[1];
+      signedTwiceArea += a[0]! * b[1]! - b[0]! * a[1]!;
     }
     if (signedTwiceArea < 0) {
       ring.reverse();
     }
     const first = ring[0]!;
-    ring.push([first[0], first[1]]);
+    ring.push([first[0]!, first[1]!]);
   }
 
   return {
