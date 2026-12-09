@@ -71,6 +71,9 @@
     "README.md",
     "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/emit-pkg-types.mjs",
     "typecheck": "tsc --noEmit",
@@ -79,7 +82,8 @@
     "test:watch": "vitest",
     "bench": "npm run build && node bench/urban-1500.mjs",
     "demo": "npm run build && node demo/serve.mjs",
-    "check": "npm run typecheck && npm run lint && npm test && npm run build"
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "prepublishOnly": "npm run check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

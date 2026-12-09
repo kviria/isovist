@@ -197,7 +197,7 @@ npm run demo
 ## Limitations & Scope
 
 - **Discrete angular horizon:** `computeDualIsovist` and `computeIsovist` sample `rayCount` uniform rays (default `360` = `1°`, ~`4.36 m` arc step at `250 m`) for predictable sub-millisecond performance. Increase `rayCount` (e.g., `720` or `1440`) when finer angular precision is needed, or use `computeReferenceIsovist` for vertex-perturbed exact corner rays.
-- **2.5D prismatic extrusion:** Buildings are modeled as vertical extrusions (`baseElevationM` to `baseElevationM + heightM`). Full 3D overhangs, bridges, tunnels, and LOD3 roof meshes are outside scope.
+- **2.5D prismatic extrusion:** Buildings are modeled as vertical extrusions (`baseElevationM` to `baseElevationM + heightM`). Structures strictly below `eyeHeightM` are excluded from the active index (exact for horizontal and upward skyline sightlines). Full 3D overhangs, bridges, tunnels, and LOD3 roof meshes are outside scope.
 - **Urban range projection:** `createLocalProjection` uses a local tangent-plane equirectangular projection accurate to `< 0.1%` over urban radii (`<= 5 km`). It does not model Earth curvature or atmospheric refraction for long-range (`> 15 km`) topographic viewsheds.
 
 ## License
