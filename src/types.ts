@@ -48,9 +48,9 @@ export interface IsovistPolygon {
   readonly observer: Point2D;
   /** Ordered CCW boundary vertices of the visibility polygon in local meters. */
   readonly vertices: readonly Point2D[];
-  /** Visible area in square meters (`0 <= areaM2 <= π * radiusM²`). */
+  /** Visible area in square meters (`0 <= areaM2 <= (fovDeg / 360) * π * radiusM²`). */
   readonly areaM2: number;
-  /** Normalized visual openness (`areaM2 / (π * radiusM²)` in `[0, 1]`). */
+  /** Normalized visual openness (`areaM2 / ((fovDeg / 360) * π * radiusM²)` in `[0, 1]`). */
   readonly opennessRatio: number;
   /** Longest unobstructed sightline distance in meters (`<= radiusM`). */
   readonly maxSightlineM: number;
@@ -58,6 +58,10 @@ export interface IsovistPolygon {
   readonly dominantVistaAzimuthDeg: number;
   /** IDs of occluders that strictly contained the observer and were excluded so sightlines remain well-defined. */
   readonly observerInsideOccluderIds: readonly string[];
+  /** Field-of-view angular width in degrees (`(0, 360)`). Present only for directional partial-FOV sectors. */
+  readonly fovDeg?: number;
+  /** Center compass bearing in degrees (`[0, 360)`) when `fovDeg < 360`. */
+  readonly facingAzimuthDeg?: number;
 }
 
 /** Classification of a 2.5D vertical line-of-sight query. */
@@ -115,16 +119,46 @@ export interface VisibilityIndexOptions {
 export interface DualIsovistOptions extends VisibilityIndexOptions {
   /** Near-horizon radius in meters (`0 < nearRadiusM <= farRadiusM`). Default: `250`. */
   readonly nearRadiusM?: number;
-  /** Number of uniformly spaced horizon rays around 360° (`>= 36`). Default: `360` (1° spacing). */
+  /**
+   * Number of uniformly spaced horizon rays (`>= 36` for 360°, `>= 3` for partial FOV).
+   * Default: `360` (1° spacing) for 360°, or `Math.max(12, Math.ceil(fovDeg) + 1)` for partial FOV.
+   */
   readonly rayCount?: number;
+  /**
+   * Angular field-of-view width in degrees in `(0, 360]`.
+   * When `< 360`, `facingAzimuthDeg` is required and the visibility polygon is a
+   * directional sector anchored at `observer` (`vertices[0] = observer`).
+   * Default: `360` (omnidirectional).
+   */
+  readonly fovDeg?: number;
+  /**
+   * Center compass bearing in degrees (`0°` = North, `90°` = East, clockwise).
+   * Required when `fovDeg < 360`; normalized into `[0, 360)`.
+   */
+  readonly facingAzimuthDeg?: number;
 }
 
 /** Options for single-range 2D isovist computation. */
 export interface SingleIsovistOptions extends Omit<VisibilityIndexOptions, "farRadiusM"> {
   /** Maximum radial sightline distance in meters (`> 0`). Default: `500`. */
   readonly radiusM?: number;
-  /** Number of uniformly spaced horizon rays around 360° (`>= 36`). Default: `360` (1° spacing). */
+  /**
+   * Number of uniformly spaced horizon rays (`>= 36` for 360°, `>= 3` for partial FOV).
+   * Default: `360` (1° spacing) for 360°, or `Math.max(12, Math.ceil(fovDeg) + 1)` for partial FOV.
+   */
   readonly rayCount?: number;
+  /**
+   * Angular field-of-view width in degrees in `(0, 360]`.
+   * When `< 360`, `facingAzimuthDeg` is required and the visibility polygon is a
+   * directional sector anchored at `observer` (`vertices[0] = observer`).
+   * Default: `360` (omnidirectional).
+   */
+  readonly fovDeg?: number;
+  /**
+   * Center compass bearing in degrees (`0°` = North, `90°` = East, clockwise).
+   * Required when `fovDeg < 360`; normalized into `[0, 360)`.
+   */
+  readonly facingAzimuthDeg?: number;
 }
 
 /** Options for a 2.5D skyline visibility check. */
@@ -185,8 +219,10 @@ export interface DualIsovistResult {
   readonly index: SpatialVisibilityIndex;
   /** Visible angular width (degrees) subtended by each visible occluder on the far horizon, keyed by `occluder.id`. */
   readonly visibleArcDegById: ReadonlyMap<string, number>;
-  /** Nearest-wall distances for each uniformly spaced ray (`angles = -π + 2πi / raysCast`) for O(1) directional lookups. */
+  /** Nearest-wall distances for each uniformly spaced ray, aligned 1:1 with `rayAnglesRad`. */
   readonly rayBestT: Float64Array;
+  /** Mathematical ray angles in radians in `[-π, π)`, aligned 1:1 with `rayBestT`. */
+  readonly rayAnglesRad: Float64Array;
   /** Number of rays cast in the horizon buffer. */
   readonly raysCast: number;
 }
@@ -197,7 +233,110 @@ export interface SingleIsovistResult {
   readonly index: SpatialVisibilityIndex;
   readonly visibleArcDegById: ReadonlyMap<string, number>;
   readonly rayBestT: Float64Array;
+  readonly rayAnglesRad: Float64Array;
   readonly raysCast: number;
+}
+
+/** Options for computing a 2.5D skyline elevation profile and Sky View Factor (SVF). */
+export interface SkylineProfileOptions extends VisibilityIndexOptions {
+  /** Optional radial distance override in meters (defaults to `index.farRadiusM` or `farRadiusM`). */
+  readonly radiusM?: number;
+  /**
+   * Number of uniformly spaced azimuth samples (`>= 36` for 360°, `>= 3` for partial FOV).
+   * Default: `360` (1° spacing) for 360°, or `Math.max(12, Math.ceil(fovDeg) + 1)` for partial FOV.
+   */
+  readonly rayCount?: number;
+  /** Optional angular field-of-view width in degrees in `(0, 360]`. Default: `360`. */
+  readonly fovDeg?: number;
+  /** Center compass bearing in degrees (`0°` = North, `90°` = East, clockwise), required when `fovDeg < 360`. */
+  readonly facingAzimuthDeg?: number;
+}
+
+/** Result of a 2.5D horizon skyline elevation profile and Sky View Factor (SVF) computation. */
+export interface SkylineProfileResult {
+  /** Observer coordinates in local meters. */
+  readonly observer: Point2D;
+  /** Observer eye elevation above datum (`observerGroundElevationM + eyeHeightM`), in meters. */
+  readonly eyeElevationM: number;
+  /** Maximum radial distance evaluated, in meters. */
+  readonly radiusM: number;
+  /** Field-of-view angular width evaluated, in degrees (`360` for full horizon). */
+  readonly fovDeg: number;
+  /** Center compass bearing in degrees (`[0, 360)`) when `fovDeg < 360`. */
+  readonly facingAzimuthDeg?: number;
+  /** Number of azimuth rays evaluated. */
+  readonly raysCast: number;
+  /**
+   * Compass bearings in degrees (`[0, 360)`), ordered clockwise:
+   * `0° -> 360° - step` for 360°, or left-to-right `facing - fov/2 -> facing + fov/2` for partial FOV.
+   */
+  readonly azimuthsDeg: Float64Array;
+  /** Maximum vertical skyline obstruction angle above the horizontal plane at each azimuth, in degrees (`[0, 90]`). */
+  readonly elevationAnglesDeg: Float64Array;
+  /** Horizontal distance in meters to the skyline-defining occluder at each azimuth (`Infinity` for unobstructed sky). */
+  readonly blockingDistancesM: Float64Array;
+  /** ID of the occluder defining the skyline peak at each azimuth, or `null` for unobstructed sky. */
+  readonly blockingOccluderIds: readonly (string | null)[];
+  /**
+   * Analytical Sky View Factor (SVF) in `[0, 1]` over the evaluated horizon:
+   * `(1 / span) * ∫ cos²(β(θ)) dθ = mean(1 / (1 + tan²(β_i)))`.
+   * Equals `1.0` for completely open sky and `0.0` for a fully enclosed zenith.
+   */
+  readonly skyViewFactor: number;
+  /** Mean skyline obstruction angle across the evaluated horizon, in degrees. */
+  readonly meanElevationDeg: number;
+  /** Peak skyline obstruction angle across the evaluated horizon, in degrees (`[0, 90]`). */
+  readonly maxElevationDeg: number;
+  /** Compass bearing in degrees of the peak skyline obstruction (`0` or `facingAzimuthDeg` when unobstructed). */
+  readonly maxElevationAzimuthDeg: number;
+  /** ID of the occluder casting `maxElevationDeg`, or `null` when unobstructed. */
+  readonly tallestBlockerId: string | null;
+}
+
+/** Options for computing Benedikt (1979) space syntax isovist metrics. */
+export interface IsovistMetricsOptions {
+  /**
+   * Minimum radial jump `|r_b - r_a|` in meters between consecutive boundary vertices
+   * to qualify as an occluding radial shadow edge. Default: `2.0`.
+   */
+  readonly occlusivityJumpM?: number;
+  /**
+   * Minimum radial alignment ratio `|r_b - r_a| / edgeLength` in `(0, 1]` required for
+   * an occluding radial edge. Default: `0.92`.
+   */
+  readonly occlusivityAlignment?: number;
+}
+
+/** Benedikt (1979) & space syntax geometric metrics derived from an `IsovistPolygon`. */
+export interface IsovistMetrics {
+  /** Visible polygon area in square meters (`A`). */
+  readonly areaM2: number;
+  /** Normalized visual openness ratio in `[0, 1]`. */
+  readonly opennessRatio: number;
+  /** Total closed boundary perimeter in meters (`P`). */
+  readonly perimeterM: number;
+  /** Isoperimetric compactness / circularity (`4π A / P²`, clamped to `[0, 1]`). */
+  readonly compactness: number;
+  /**
+   * Benedikt occlusivity in meters: total length of non-physical radial shadow edges
+   * where the visibility boundary jumps past an occluder corner into deeper space
+   * (excluding observer-anchored frustum legs on partial-FOV sectors).
+   */
+  readonly occlusivityM: number;
+  /** Area-weighted geometric centroid (center of mass) of the visibility polygon in local meters. */
+  readonly centroid: Point2D;
+  /** Visual drift in meters: Euclidean distance from `observer` to `centroid`. */
+  readonly driftM: number;
+  /** Compass bearing (`0°` = North, `90°` = East, `[0, 360)`) from `observer` toward `centroid` (`0` when `driftM === 0`). */
+  readonly driftAzimuthDeg: number;
+  /** Minimum sightline distance across boundary ray endpoints, in meters. */
+  readonly minSightlineM: number;
+  /** Mean sightline distance across boundary ray endpoints, in meters. */
+  readonly meanSightlineM: number;
+  /** Maximum sightline distance across boundary ray endpoints, in meters. */
+  readonly maxSightlineM: number;
+  /** Population standard deviation of sightline distances across boundary ray endpoints, in meters. */
+  readonly radialStdDevM: number;
 }
 
 /** A single ray sample emitted by the brute-force reference oracle. */
@@ -222,6 +361,10 @@ export interface ReferenceIsovistOptions {
   readonly rayCount?: number;
   readonly eyeHeightM?: number;
   readonly includeVertexRays?: boolean;
+  /** Optional angular field-of-view width in degrees in `(0, 360]`. Default: `360`. */
+  readonly fovDeg?: number;
+  /** Center compass bearing in degrees (`[0, 360)`), required when `fovDeg < 360`. */
+  readonly facingAzimuthDeg?: number;
 }
 
 /** Result of an exact brute-force 2D point-to-point line-of-sight query. */

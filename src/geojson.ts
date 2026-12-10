@@ -260,6 +260,8 @@ export function isovistToGeoJSONFeature(
       opennessRatio: isovist.opennessRatio,
       maxSightlineM: isovist.maxSightlineM,
       dominantVistaAzimuthDeg: isovist.dominantVistaAzimuthDeg,
+      ...(isovist.fovDeg !== undefined ? { fovDeg: isovist.fovDeg } : {}),
+      ...(isovist.facingAzimuthDeg !== undefined ? { facingAzimuthDeg: isovist.facingAzimuthDeg } : {}),
       ...extraProperties,
     },
   };

@@ -14,10 +14,18 @@ export {
   checkVisibility25D,
   computeDualIsovist,
   computeIsovist,
+  computeSkylineProfile,
 } from "./kernel.js";
 
 export {
+  DEFAULT_OCCLUSIVITY_ALIGNMENT,
+  DEFAULT_OCCLUSIVITY_JUMP_M,
+  computeIsovistMetrics,
+} from "./metrics.js";
+
+export {
   EPS,
+  compassDegToMathRad,
   isNormalizedRing,
   normalizeAngleRad,
   normalizeRing,
@@ -42,6 +50,7 @@ export {
   checkPointVisibility2D,
   checkReferenceVisibility25D,
   computeReferenceIsovist,
+  computeReferenceSkylineProfile,
 } from "./oracle.js";
 
 export type {
@@ -62,6 +71,8 @@ export type {
   GeoJSONPosition,
   ReadonlyGeoJSONPosition,
   IndexedOccluder,
+  IsovistMetrics,
+  IsovistMetricsOptions,
   IsovistPolygon,
   IsovistRaySample,
   LocalProjection,
@@ -72,6 +83,8 @@ export type {
   ReferenceIsovistOptions,
   SingleIsovistOptions,
   SingleIsovistResult,
+  SkylineProfileOptions,
+  SkylineProfileResult,
   SpatialVisibilityIndex,
   Visibility25DClass,
   Visibility25DOptions,

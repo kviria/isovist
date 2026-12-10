@@ -544,4 +544,60 @@ describe("fast 2D dual-range isovist and 2.5D skyline visibility kernel", () => 
     expect(warm.near.opennessRatio).toBeLessThanOrEqual(1);
     expect(warm.near.areaM2).toBeLessThanOrEqual(warm.far.areaM2 + 1e-2);
   });
+
+  it("culls out-of-range dirty/closed/NaN occluders before ring normalization without changing in-range results", () => {
+    const inRangeClosed: Occluder25D = {
+      id: "in-range-closed",
+      heightM: 25,
+      ring: [
+        { x: 40, y: -20 },
+        { x: 40, y: -20 }, // consecutive duplicate
+        { x: 70, y: -20 },
+        { x: 70, y: 20 },
+        { x: 40, y: 20 },
+        { x: 40, y: -20 }, // duplicate closing vertex
+      ],
+    };
+    const inRangeDegenerate: Occluder25D = {
+      id: "in-range-degen",
+      heightM: 25,
+      ring: [
+        { x: 10, y: 10 },
+        { x: 10, y: 10 },
+        { x: 10, y: 10 },
+        { x: 10, y: 10 },
+      ],
+    };
+    const inRangeNaN: Occluder25D = {
+      id: "in-range-nan",
+      heightM: 25,
+      ring: [
+        { x: 20, y: 20 },
+        { x: Number.NaN, y: 20 },
+        { x: 30, y: 30 },
+      ],
+    };
+    const farClosed: Occluder25D = {
+      id: "far-closed",
+      heightM: 40,
+      ring: [
+        { x: 900, y: 900 },
+        { x: 940, y: 900 },
+        { x: 940, y: 940 },
+        { x: 900, y: 940 },
+        { x: 900, y: 900 },
+      ],
+    };
+
+    const idx = buildVisibilityIndex(
+      { x: 0, y: 0 },
+      [inRangeClosed, inRangeDegenerate, inRangeNaN, farClosed],
+      { farRadiusM: 300 },
+    );
+    expect(idx.occluders).toHaveLength(1);
+    expect(idx.occluders[0]?.id).toBe("in-range-closed");
+    expect(idx.occluders[0]?.ring).toHaveLength(4);
+    expect(idx.occluders[0]?.minX).toBe(40);
+    expect(idx.occluders[0]?.maxX).toBe(70);
+  });
 });

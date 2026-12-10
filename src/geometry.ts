@@ -28,6 +28,14 @@ export function radToCompassDeg(rad: number): number {
 }
 
 /**
+ * Convert a compass bearing in degrees (`0°` = North, `90°` = East, clockwise)
+ * to a mathematical angle in radians in `[-π, π)` (`atan2(dy, dx)`, `0` = East, CCW).
+ */
+export function compassDegToMathRad(deg: number): number {
+  return normalizeAngleRad(((90 - deg) * Math.PI) / 180);
+}
+
+/**
  * Deduplicate consecutive identical vertices and strip a trailing closing vertex
  * equal to the first vertex. Returns an empty array if fewer than 3 unique corners remain.
  */
@@ -73,11 +81,10 @@ export function isNormalizedRing(ring: readonly Point2D[]): boolean {
 }
 
 /**
- * Strict 2D point-in-polygon check (even-odd ray cast with exact segment boundary test).
- * Safe against consecutive duplicate vertices and closed RFC 7946 rings.
+ * Fast 2D point-in-polygon check assuming `verts` is already normalized
+ * (finite vertices, no consecutive duplicates or duplicate closing vertex).
  */
-export function pointInRing2D(pt: Point2D, ring: readonly Point2D[]): boolean {
-  const verts = isNormalizedRing(ring) ? ring : normalizeRing(ring);
+export function pointInNormalizedRing2D(pt: Point2D, verts: readonly Point2D[]): boolean {
   const n = verts.length;
   if (n < 3) return false;
   let inside = false;
@@ -103,6 +110,15 @@ export function pointInRing2D(pt: Point2D, ring: readonly Point2D[]): boolean {
     }
   }
   return inside;
+}
+
+/**
+ * Strict 2D point-in-polygon check (even-odd ray cast with exact segment boundary test).
+ * Safe against consecutive duplicate vertices and closed RFC 7946 rings.
+ */
+export function pointInRing2D(pt: Point2D, ring: readonly Point2D[]): boolean {
+  const verts = isNormalizedRing(ring) ? ring : normalizeRing(ring);
+  return pointInNormalizedRing2D(pt, verts);
 }
 
 /**
@@ -135,6 +151,23 @@ export function raySegmentIntersect(
     return t < 0 ? 0 : t;
   }
   return null;
+}
+
+/**
+ * Point-in-polygon check assuming exterior `ring` and all `holes` are already normalized.
+ */
+export function pointInNormalizedPolygonWithHoles2D(
+  pt: Point2D,
+  ring: readonly Point2D[],
+  holes?: readonly (readonly Point2D[])[],
+): boolean {
+  if (!pointInNormalizedRing2D(pt, ring)) return false;
+  if (holes) {
+    for (let i = 0; i < holes.length; i += 1) {
+      if (pointInNormalizedRing2D(pt, holes[i]!)) return false;
+    }
+  }
+  return true;
 }
 
 /**

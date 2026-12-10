@@ -10,6 +10,7 @@
 import {
   EPS,
   TWO_PI,
+  compassDegToMathRad,
   normalizeAngleRad,
   normalizeRing,
   pointInPolygonWithHoles2D,
@@ -20,6 +21,7 @@ import {
 } from "./geometry.js";
 import {
   DEFAULT_EYE_HEIGHT_M,
+  DEFAULT_FAR_RADIUS_M,
   DEFAULT_OCCLUDER_HEIGHT_M,
   DEFAULT_RAY_COUNT,
   DEFAULT_SKYLINE_CLEARANCE_DEG,
@@ -31,6 +33,8 @@ import type {
   Point2D,
   ReferenceIsovist,
   ReferenceIsovistOptions,
+  SkylineProfileOptions,
+  SkylineProfileResult,
   Visibility25DResult,
   Visibility25DTarget,
   Visibility2DOptions,
@@ -57,6 +61,7 @@ function activeSegments(
   eyeHeightM: number,
   excludeIds?: ReadonlySet<string>,
   defaultBaseElevationM = 0,
+  groundElevationAt?: (x: number, y: number) => number,
 ): { segments: Segment2D[]; insideIds: string[] } {
   const segments: Segment2D[] = [];
   const insideIds: string[] = [];
@@ -64,7 +69,8 @@ function activeSegments(
 
   for (const occ of occluders) {
     if (excludeIds?.has(occ.id)) continue;
-    if (occ.heightM > 0 && occ.heightM < eyeHeightM) continue;
+    const safeHeightM = Number.isFinite(occ.heightM) ? Math.max(0, occ.heightM) : 0;
+    if (safeHeightM > 0 && safeHeightM < eyeHeightM) continue;
     const verts = normalizeRing(occ.ring);
     if (verts.length < 3) continue;
 
@@ -103,10 +109,16 @@ function activeSegments(
       continue;
     }
 
-    const baseElevationM =
-      occ.baseElevationM !== undefined && Number.isFinite(occ.baseElevationM)
-        ? occ.baseElevationM
-        : defaultBaseElevationM;
+    let baseElevationM: number;
+    if (occ.baseElevationM !== undefined && Number.isFinite(occ.baseElevationM)) {
+      baseElevationM = occ.baseElevationM;
+    } else if (groundElevationAt) {
+      const sampled = groundElevationAt((minX + maxX) * 0.5, (minY + maxY) * 0.5);
+      baseElevationM = Number.isFinite(sampled) ? sampled : defaultBaseElevationM;
+    } else {
+      baseElevationM = defaultBaseElevationM;
+    }
+
     const allRings = holes ? [verts, ...holes] : [verts];
     for (const r of allRings) {
       for (let i = 0; i < r.length; i += 1) {
@@ -115,7 +127,7 @@ function activeSegments(
         if (Math.hypot(b.x - a.x, b.y - a.y) <= EPS) continue;
         segments.push({
           occluderId: occ.id,
-          heightM: occ.heightM,
+          heightM: safeHeightM,
           baseElevationM,
           ax: a.x,
           ay: a.y,
@@ -132,6 +144,7 @@ function activeSegments(
  * Compute an exact brute-force 2D reference isovist polygon around `observer`
  * clipped to `radiusM`. Combines uniform rays (`rayCount`) with vertex-perturbation
  * rays (`θ ± 1e-5 rad`) so building corners and shadow jumps resolve cleanly.
+ * Supports optional directional partial-FOV sectors (`fovDeg < 360` + `facingAzimuthDeg`).
  */
 export function computeReferenceIsovist(
   observer: Point2D,
@@ -145,56 +158,126 @@ export function computeReferenceIsovist(
   if (!Number.isFinite(radiusM) || radiusM <= 0) {
     throw new RangeError(`radiusM must be finite and > 0, got ${radiusM}`);
   }
-  const rayCount = Math.max(16, Math.floor(options?.rayCount ?? DEFAULT_RAY_COUNT));
+  const fovDeg = options?.fovDeg ?? 360;
+  if (!Number.isFinite(fovDeg) || fovDeg <= 0 || fovDeg > 360) {
+    throw new RangeError(`fovDeg must be finite and in (0, 360], got ${fovDeg}`);
+  }
+  const isPartial = fovDeg < 360;
+  if (isPartial) {
+    if (options?.facingAzimuthDeg === undefined || !Number.isFinite(options.facingAzimuthDeg)) {
+      throw new RangeError(
+        `facingAzimuthDeg must be provided and finite when fovDeg < 360, got ${options?.facingAzimuthDeg}`,
+      );
+    }
+  } else if (options?.facingAzimuthDeg !== undefined && !Number.isFinite(options.facingAzimuthDeg)) {
+    throw new RangeError(`facingAzimuthDeg must be finite when provided, got ${options.facingAzimuthDeg}`);
+  }
+
+  const facingAzimuthDeg =
+    options?.facingAzimuthDeg !== undefined ? ((options.facingAzimuthDeg % 360) + 360) % 360 : 0;
+  const defaultRays = isPartial ? Math.max(12, Math.ceil(fovDeg) + 1) : DEFAULT_RAY_COUNT;
+  const minRays = isPartial ? 3 : 16;
+  const rayCount = Math.max(minRays, Math.floor(options?.rayCount ?? defaultRays));
   const eyeHeightM = options?.eyeHeightM ?? DEFAULT_EYE_HEIGHT_M;
   const includeVertexRays = options?.includeVertexRays ?? true;
 
   const { segments, insideIds } = activeSegments(observer, occluders, radiusM, eyeHeightM);
 
-  const rawAngles: number[] = [];
-  for (let i = 0; i < rayCount; i += 1) {
-    rawAngles.push(normalizeAngleRad(-Math.PI + (TWO_PI * i) / rayCount));
-  }
+  const angles: number[] = [];
+  let centerRad = Math.PI / 2;
 
-  if (includeVertexRays) {
-    const insideSet = new Set(insideIds);
-    for (const occ of occluders) {
-      if (insideSet.has(occ.id)) continue;
-      if (occ.heightM > 0 && occ.heightM < eyeHeightM) continue;
-      const verts = normalizeRing(occ.ring);
-      const holeRings = occ.holes ? occ.holes.map(normalizeRing) : [];
-      for (const r of [verts, ...holeRings]) {
-        for (const v of r) {
-          const dx = v.x - observer.x;
-          const dy = v.y - observer.y;
-          const d = Math.hypot(dx, dy);
-          if (d <= EPS || d > radiusM + 1) continue;
-          const theta = Math.atan2(dy, dx);
-          rawAngles.push(
-            normalizeAngleRad(theta - RAY_PERTURB_RAD),
-            normalizeAngleRad(theta),
-            normalizeAngleRad(theta + RAY_PERTURB_RAD),
-          );
+  if (isPartial) {
+    centerRad = compassDegToMathRad(facingAzimuthDeg);
+    const spanRad = (fovDeg * Math.PI) / 180;
+    const halfRad = spanRad * 0.5;
+    const rawRel: number[] = [];
+    for (let i = 0; i < rayCount; i += 1) {
+      rawRel.push(-halfRad + (spanRad * i) / (rayCount - 1));
+    }
+
+    if (includeVertexRays) {
+      const insideSet = new Set(insideIds);
+      for (const occ of occluders) {
+        if (insideSet.has(occ.id)) continue;
+        if (occ.heightM > 0 && occ.heightM < eyeHeightM) continue;
+        const verts = normalizeRing(occ.ring);
+        const holeRings = occ.holes ? occ.holes.map(normalizeRing) : [];
+        for (const r of [verts, ...holeRings]) {
+          for (const v of r) {
+            const dx = v.x - observer.x;
+            const dy = v.y - observer.y;
+            const d = Math.hypot(dx, dy);
+            if (d <= EPS || d > radiusM + 1) continue;
+            const rel = normalizeAngleRad(Math.atan2(dy, dx) - centerRad);
+            for (const cand of [rel - RAY_PERTURB_RAD, rel, rel + RAY_PERTURB_RAD]) {
+              if (cand > -halfRad + ANGLE_DEDUP_RAD && cand < halfRad - ANGLE_DEDUP_RAD) {
+                rawRel.push(cand);
+              }
+            }
+          }
         }
       }
     }
-  }
 
-  rawAngles.sort((a, b) => a - b);
-  const angles: number[] = [];
-  for (const angle of rawAngles) {
-    if (angles.length === 0 || angle - angles[angles.length - 1]! > ANGLE_DEDUP_RAD) {
-      angles.push(angle);
+    rawRel.sort((a, b) => a - b);
+    const dedupRel: number[] = [];
+    for (const rel of rawRel) {
+      if (dedupRel.length === 0 || rel - dedupRel[dedupRel.length - 1]! > ANGLE_DEDUP_RAD) {
+        dedupRel.push(rel);
+      }
     }
-  }
-  if (angles.length > 1 && angles[0]! + TWO_PI - angles[angles.length - 1]! <= ANGLE_DEDUP_RAD) {
-    angles.pop();
+    // Ensure the exact +halfRad frustum boundary ray is always preserved.
+    if (dedupRel.length > 0 && halfRad - dedupRel[dedupRel.length - 1]! > 1e-12) {
+      dedupRel[dedupRel.length - 1] = halfRad;
+    }
+    for (const rel of dedupRel) {
+      angles.push(normalizeAngleRad(centerRad + rel));
+    }
+  } else {
+    const rawAngles: number[] = [];
+    for (let i = 0; i < rayCount; i += 1) {
+      rawAngles.push(normalizeAngleRad(-Math.PI + (TWO_PI * i) / rayCount));
+    }
+
+    if (includeVertexRays) {
+      const insideSet = new Set(insideIds);
+      for (const occ of occluders) {
+        if (insideSet.has(occ.id)) continue;
+        if (occ.heightM > 0 && occ.heightM < eyeHeightM) continue;
+        const verts = normalizeRing(occ.ring);
+        const holeRings = occ.holes ? occ.holes.map(normalizeRing) : [];
+        for (const r of [verts, ...holeRings]) {
+          for (const v of r) {
+            const dx = v.x - observer.x;
+            const dy = v.y - observer.y;
+            const d = Math.hypot(dx, dy);
+            if (d <= EPS || d > radiusM + 1) continue;
+            const theta = Math.atan2(dy, dx);
+            rawAngles.push(
+              normalizeAngleRad(theta - RAY_PERTURB_RAD),
+              normalizeAngleRad(theta),
+              normalizeAngleRad(theta + RAY_PERTURB_RAD),
+            );
+          }
+        }
+      }
+    }
+
+    rawAngles.sort((a, b) => a - b);
+    for (const angle of rawAngles) {
+      if (angles.length === 0 || angle - angles[angles.length - 1]! > ANGLE_DEDUP_RAD) {
+        angles.push(angle);
+      }
+    }
+    if (angles.length > 1 && angles[0]! + TWO_PI - angles[angles.length - 1]! <= ANGLE_DEDUP_RAD) {
+      angles.pop();
+    }
   }
 
   const rays: IsovistRaySample[] = [];
-  const vertices: Point2D[] = [];
+  const vertices: Point2D[] = isPartial ? [observer] : [];
   let maxSightlineM = 0;
-  let dominantAngleRad = Math.PI / 2;
+  let dominantAngleRad = isPartial ? centerRad : Math.PI / 2;
 
   for (const angleRad of angles) {
     const dx = Math.cos(angleRad);
@@ -221,8 +304,8 @@ export function computeReferenceIsovist(
   }
 
   const areaM2 = ringArea2D(vertices);
-  const maxCircleAreaM2 = Math.PI * radiusM * radiusM;
-  const opennessRatio = Math.max(0, Math.min(1, areaM2 / maxCircleAreaM2));
+  const maxAreaM2 = (fovDeg / 360) * Math.PI * radiusM * radiusM;
+  const opennessRatio = Math.max(0, Math.min(1, areaM2 / maxAreaM2));
 
   return {
     radiusM,
@@ -234,6 +317,7 @@ export function computeReferenceIsovist(
     maxSightlineM,
     dominantVistaAzimuthDeg: radToCompassDeg(dominantAngleRad),
     observerInsideOccluderIds: insideIds,
+    ...(isPartial ? { fovDeg, facingAzimuthDeg } : {}),
   };
 }
 
@@ -376,17 +460,163 @@ export function checkReferenceVisibility25D(
 }
 
 /**
- * Geometric property invariant checker for any dual-range isovist implementation.
+ * Independent brute-force 2.5D skyline elevation profile and trigonometric
+ * Sky View Factor (`cos²(β)`) reference oracle.
+ */
+export function computeReferenceSkylineProfile(
+  observer: Point2D,
+  occluders: readonly Occluder25D[],
+  options?: SkylineProfileOptions,
+): SkylineProfileResult {
+  if (!Number.isFinite(observer.x) || !Number.isFinite(observer.y)) {
+    throw new RangeError(`observer coordinates must be finite, got (${observer.x}, ${observer.y})`);
+  }
+  const radiusM = options?.radiusM ?? options?.farRadiusM ?? DEFAULT_FAR_RADIUS_M;
+  if (!Number.isFinite(radiusM) || radiusM <= 0) {
+    throw new RangeError(`radiusM must be finite and > 0, got ${radiusM}`);
+  }
+  const eyeHeightM = options?.eyeHeightM ?? DEFAULT_EYE_HEIGHT_M;
+  if (!Number.isFinite(eyeHeightM) || eyeHeightM < 0) {
+    throw new RangeError(`eyeHeightM must be finite and >= 0, got ${eyeHeightM}`);
+  }
+  const observerGroundElevationM = options?.observerGroundElevationM ?? 0;
+  if (!Number.isFinite(observerGroundElevationM)) {
+    throw new RangeError(`observerGroundElevationM must be finite, got ${observerGroundElevationM}`);
+  }
+  const defaultOccluderHeightM = options?.defaultOccluderHeightM ?? DEFAULT_OCCLUDER_HEIGHT_M;
+  if (!Number.isFinite(defaultOccluderHeightM) || defaultOccluderHeightM <= 0) {
+    throw new RangeError(`defaultOccluderHeightM must be finite and > 0, got ${defaultOccluderHeightM}`);
+  }
+  const fovDeg = options?.fovDeg ?? 360;
+  if (!Number.isFinite(fovDeg) || fovDeg <= 0 || fovDeg > 360) {
+    throw new RangeError(`fovDeg must be finite and in (0, 360], got ${fovDeg}`);
+  }
+  const isPartial = fovDeg < 360;
+  if (isPartial) {
+    if (options?.facingAzimuthDeg === undefined || !Number.isFinite(options.facingAzimuthDeg)) {
+      throw new RangeError(
+        `facingAzimuthDeg must be provided and finite when fovDeg < 360, got ${options?.facingAzimuthDeg}`,
+      );
+    }
+  } else if (options?.facingAzimuthDeg !== undefined && !Number.isFinite(options.facingAzimuthDeg)) {
+    throw new RangeError(`facingAzimuthDeg must be finite when provided, got ${options.facingAzimuthDeg}`);
+  }
+
+  const facingAzimuthDeg =
+    options?.facingAzimuthDeg !== undefined ? ((options.facingAzimuthDeg % 360) + 360) % 360 : 0;
+  const defaultRays = isPartial ? Math.max(12, Math.ceil(fovDeg) + 1) : DEFAULT_RAY_COUNT;
+  const minRays = isPartial ? 3 : 36;
+  const rawRayCount = options?.rayCount ?? defaultRays;
+  if (!Number.isFinite(rawRayCount) || rawRayCount < minRays) {
+    throw new RangeError(`rayCount must be finite and >= ${minRays}, got ${rawRayCount}`);
+  }
+  const rayCount = Math.floor(rawRayCount);
+
+  const eyeZ = observerGroundElevationM + eyeHeightM;
+  const { segments } = activeSegments(
+    observer,
+    occluders,
+    radiusM,
+    eyeHeightM,
+    undefined,
+    observerGroundElevationM,
+    options?.groundElevationAt,
+  );
+
+  const azimuthsDeg = new Float64Array(rayCount);
+  const elevationAnglesDeg = new Float64Array(rayCount);
+  const blockingDistancesM = new Float64Array(rayCount);
+  const blockingOccluderIds: (string | null)[] = new Array(rayCount);
+
+  const startCompassDeg = facingAzimuthDeg - fovDeg * 0.5;
+  const stepCompassDeg = isPartial ? fovDeg / (rayCount - 1) : 360 / rayCount;
+
+  let svfSum = 0;
+  let elevSum = 0;
+  let maxElevationDeg = 0;
+  let maxElevationAzimuthDeg = isPartial ? facingAzimuthDeg : 0;
+  let tallestBlockerId: string | null = null;
+
+  for (let k = 0; k < rayCount; k += 1) {
+    const azDeg = isPartial ? (((startCompassDeg + stepCompassDeg * k) % 360) + 360) % 360 : stepCompassDeg * k;
+    const theta = compassDegToMathRad(azDeg);
+    const dx = Math.cos(theta);
+    const dy = Math.sin(theta);
+
+    let bestDeg = 0;
+    let bestDist = Infinity;
+    let bestId: string | null = null;
+
+    for (const seg of segments) {
+      const t = raySegmentIntersect(observer.x, observer.y, dx, dy, seg.ax, seg.ay, seg.bx, seg.by);
+      if (t === null || t <= 1e-4 || t > radiusM + 1e-6) continue;
+      const effectiveH = seg.heightM > 0 ? seg.heightM : defaultOccluderHeightM;
+      const obsTopZ = seg.baseElevationM + effectiveH;
+      if (obsTopZ <= eyeZ) continue;
+      const elevDeg = (Math.atan2(obsTopZ - eyeZ, t) * 180) / Math.PI;
+      if (elevDeg > bestDeg) {
+        bestDeg = elevDeg;
+        bestDist = t;
+        bestId = seg.occluderId;
+      }
+    }
+
+    azimuthsDeg[k] = azDeg;
+    elevationAnglesDeg[k] = bestDeg;
+    blockingDistancesM[k] = bestDist;
+    blockingOccluderIds[k] = bestId;
+
+    const w = isPartial && (k === 0 || k === rayCount - 1) ? 0.5 : 1.0;
+    const cosElev = Math.cos((bestDeg * Math.PI) / 180);
+    svfSum += w * cosElev * cosElev;
+    elevSum += w * bestDeg;
+
+    if (bestDeg > maxElevationDeg) {
+      maxElevationDeg = bestDeg;
+      maxElevationAzimuthDeg = azDeg;
+      tallestBlockerId = bestId;
+    }
+  }
+
+  const weightDenom = isPartial ? rayCount - 1 : rayCount;
+  return {
+    observer,
+    eyeElevationM: eyeZ,
+    radiusM,
+    fovDeg,
+    ...(isPartial ? { facingAzimuthDeg } : {}),
+    raysCast: rayCount,
+    azimuthsDeg,
+    elevationAnglesDeg,
+    blockingDistancesM,
+    blockingOccluderIds,
+    skyViewFactor: Math.max(0, Math.min(1, svfSum / weightDenom)),
+    meanElevationDeg: elevSum / weightDenom,
+    maxElevationDeg,
+    maxElevationAzimuthDeg,
+    tallestBlockerId,
+  };
+}
+
+/**
+ * Geometric property invariant checker for any dual-range isovist implementation
+ * (full 360° or directional partial-FOV sectors).
  *
- * Verifies radial clamping, zero wall-piercing, cyclic CCW azimuth monotonicity,
+ * Verifies radial clamping, zero wall-piercing, CCW azimuth monotonicity,
  * Shoelace area consistency, openness bounds, and exact dual-range nesting
  * (`near ⊆ far`). Returns an empty array when all invariants pass.
  */
 export function checkIsovistInvariants(
   observer: Point2D,
   occluders: readonly Occluder25D[],
-  nearIsovist: Pick<IsovistPolygon, "radiusM" | "vertices" | "areaM2" | "opennessRatio" | "maxSightlineM">,
-  farIsovist: Pick<IsovistPolygon, "radiusM" | "vertices" | "areaM2" | "opennessRatio" | "maxSightlineM">,
+  nearIsovist: Pick<
+    IsovistPolygon,
+    "radiusM" | "vertices" | "areaM2" | "opennessRatio" | "maxSightlineM" | "fovDeg" | "facingAzimuthDeg"
+  >,
+  farIsovist: Pick<
+    IsovistPolygon,
+    "radiusM" | "vertices" | "areaM2" | "opennessRatio" | "maxSightlineM" | "fovDeg" | "facingAzimuthDeg"
+  >,
   options?: { readonly eyeHeightM?: number },
 ): string[] {
   const failures: string[] = [];
@@ -395,18 +625,43 @@ export function checkIsovistInvariants(
   if (nearIsovist.radiusM > farIsovist.radiusM) {
     failures.push(`range order invalid: near.radiusM=${nearIsovist.radiusM} > far.radiusM=${farIsovist.radiusM}`);
   }
+  const nearFov = nearIsovist.fovDeg ?? 360;
+  const farFov = farIsovist.fovDeg ?? 360;
+  if (Math.abs(nearFov - farFov) > 1e-6) {
+    failures.push(`fov mismatch: near.fovDeg=${nearFov} != far.fovDeg=${farFov}`);
+  }
 
   const checkSingle = (
     label: string,
-    iso: Pick<IsovistPolygon, "radiusM" | "vertices" | "areaM2" | "opennessRatio" | "maxSightlineM">,
+    iso: Pick<
+      IsovistPolygon,
+      "radiusM" | "vertices" | "areaM2" | "opennessRatio" | "maxSightlineM" | "fovDeg" | "facingAzimuthDeg"
+    >,
   ): void => {
     if (iso.vertices.length < 3) {
       failures.push(`${label}: fewer than 3 vertices (${iso.vertices.length})`);
       return;
     }
+    const fovDeg = iso.fovDeg ?? 360;
+    const isPartial = fovDeg < 360;
     const { segments } = activeSegments(observer, occluders, iso.radiusM, eyeHeightM);
     const angles: number[] = [];
-    for (let i = 0; i < iso.vertices.length; i += 1) {
+
+    let startIdx = 0;
+    if (isPartial) {
+      const apex = iso.vertices[0]!;
+      if (!Number.isFinite(apex.x) || !Number.isFinite(apex.y)) {
+        failures.push(`${label}: non-finite observer apex vertex at index 0`);
+        return;
+      }
+      const apexDist = Math.hypot(apex.x - observer.x, apex.y - observer.y);
+      if (apexDist > 1e-4) {
+        failures.push(`${label}: partial-FOV vertices[0] must be observer apex (off by ${apexDist.toFixed(4)}m)`);
+      }
+      startIdx = 1;
+    }
+
+    for (let i = startIdx; i < iso.vertices.length; i += 1) {
       const v = iso.vertices[i]!;
       if (!Number.isFinite(v.x) || !Number.isFinite(v.y)) {
         failures.push(`${label}: non-finite vertex at index ${i}`);
@@ -434,7 +689,34 @@ export function checkIsovistInvariants(
       }
     }
 
-    if (angles.length >= 3) {
+    if (isPartial) {
+      if (iso.facingAzimuthDeg === undefined || !Number.isFinite(iso.facingAzimuthDeg)) {
+        failures.push(`${label}: partial-FOV polygon missing finite facingAzimuthDeg`);
+      } else if (angles.length >= 2) {
+        const centerRad = compassDegToMathRad(iso.facingAzimuthDeg);
+        const halfRad = ((fovDeg * Math.PI) / 180) * 0.5;
+        let prevRel = normalizeAngleRad(angles[0]! - centerRad);
+        if (Math.abs(prevRel) > halfRad + 1e-3) {
+          failures.push(`${label}: ray 0 relative angle ${prevRel.toFixed(4)} rad outside [-${halfRad.toFixed(4)}, ${halfRad.toFixed(4)}]`);
+        }
+        for (let i = 1; i < angles.length; i += 1) {
+          const rel = normalizeAngleRad(angles[i]! - centerRad);
+          if (Math.abs(rel) > halfRad + 1e-3) {
+            failures.push(
+              `${label}: ray ${i} relative angle ${rel.toFixed(4)} rad outside [-${halfRad.toFixed(4)}, ${halfRad.toFixed(4)}]`,
+            );
+            break;
+          }
+          if (rel < prevRel - 1e-5) {
+            failures.push(
+              `${label}: non-monotonic sector azimuth at ray ${i} (${rel.toFixed(4)} < ${prevRel.toFixed(4)})`,
+            );
+            break;
+          }
+          prevRel = rel;
+        }
+      }
+    } else if (angles.length >= 3) {
       let totalTurn = 0;
       for (let i = 0; i < angles.length; i += 1) {
         const cur = angles[i]!;
@@ -453,7 +735,7 @@ export function checkIsovistInvariants(
       }
     }
 
-    const maxArea = Math.PI * iso.radiusM * iso.radiusM;
+    const maxArea = (fovDeg / 360) * Math.PI * iso.radiusM * iso.radiusM;
     const computedArea = ringArea2D(iso.vertices);
     if (!Number.isFinite(iso.areaM2) || iso.areaM2 < 0 || iso.areaM2 > maxArea + 1e-2) {
       failures.push(`${label}: areaM2=${iso.areaM2} outside [0, ${maxArea.toFixed(2)}]`);
@@ -467,7 +749,7 @@ export function checkIsovistInvariants(
       failures.push(`${label}: opennessRatio=${iso.opennessRatio} outside [0, 1]`);
     } else if (Math.abs(iso.opennessRatio - expectedOpenness) > 1e-4) {
       failures.push(
-        `${label}: opennessRatio=${iso.opennessRatio.toFixed(5)} disagrees with areaM2/(PI*r^2)=${expectedOpenness.toFixed(5)}`,
+        `${label}: opennessRatio=${iso.opennessRatio.toFixed(5)} disagrees with areaM2/maxArea=${expectedOpenness.toFixed(5)}`,
       );
     }
     if (!Number.isFinite(iso.maxSightlineM) || iso.maxSightlineM < 0 || iso.maxSightlineM > iso.radiusM + 1e-4) {
