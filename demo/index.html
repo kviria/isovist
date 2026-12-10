@@ -155,6 +155,13 @@
         background: var(--fg);
         border: 2px solid var(--bg);
       }
+      input[type="range"]:disabled {
+        opacity: 0.35;
+        cursor: not-allowed;
+      }
+      label.disabled span.row {
+        opacity: 0.45;
+      }
       .btn-row {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -232,14 +239,51 @@
         position: relative;
         background: var(--bg);
         display: flex;
-        align-items: stretch;
-        justify-content: stretch;
+        flex-direction: column;
+        min-height: 0;
+        overflow: hidden;
+      }
+      .stage {
+        position: relative;
+        flex: 1 1 auto;
+        min-height: 0;
       }
       #canvas {
         width: 100%;
         height: 100%;
         display: block;
         cursor: crosshair;
+      }
+      .skyline-dock {
+        flex: 0 0 124px;
+        background: var(--bg);
+        border-top: 1px solid var(--border);
+        padding: 8px 14px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .skyline-dock-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 10px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .skyline-dock-head strong {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      #skylineCanvas {
+        width: 100%;
+        flex: 1 1 auto;
+        min-height: 0;
+        display: block;
+        border-radius: 6px;
+        background: #0a0a0a;
+        border: 1px solid var(--border);
       }
       .hint {
         position: absolute;
@@ -308,6 +352,14 @@
           <input id="rayCount" type="range" min="72" max="720" step="36" value="360" />
         </label>
         <label>
+          <span class="row"><span>Field of view</span><strong id="vFov">360° (Full)</strong></span>
+          <input id="fovDeg" type="range" min="30" max="360" step="15" value="360" />
+        </label>
+        <label id="facingLabel" class="disabled">
+          <span class="row"><span>Facing azimuth</span><strong id="vFacing">0° (N)</strong></span>
+          <input id="facingDeg" type="range" min="0" max="355" step="5" value="0" disabled />
+        </label>
+        <label>
           <span class="row"><span>2.5D target height</span><strong id="vTargetH">180 m</strong></span>
           <input id="targetHeight" type="range" min="5" max="350" step="5" value="180" />
         </label>
@@ -333,6 +385,22 @@
             <div class="v" id="mOpenFar">0%</div>
           </div>
           <div class="metric">
+            <div class="k">Sky View (SVF)</div>
+            <div class="v" id="mSvf">1.000</div>
+          </div>
+          <div class="metric">
+            <div class="k">Peak Skyline</div>
+            <div class="v" id="mPeakSky">0.0°</div>
+          </div>
+          <div class="metric">
+            <div class="k">Compactness</div>
+            <div class="v" id="mCompact">0.00</div>
+          </div>
+          <div class="metric">
+            <div class="k">Occlusivity</div>
+            <div class="v" id="mOcc">0 m</div>
+          </div>
+          <div class="metric">
             <div class="k">Max Sightline</div>
             <div class="v" id="mMax">0 m</div>
           </div>
@@ -345,7 +413,7 @@
 
       <div class="group">
         <div class="vis-head">
-          <div class="group-title">2.5D Skyline Profile</div>
+          <div class="group-title">2.5D Target Sightline</div>
           <div id="visBadge"><span class="pill directly_visible">directly_visible</span></div>
         </div>
         <canvas id="profileCanvas" width="290" height="76"></canvas>
@@ -354,14 +422,25 @@
     </aside>
 
     <main>
-      <canvas id="canvas"></canvas>
-      <div class="hint">Move cursor to steer observer · Click map to place 2.5D target · Space to lock</div>
+      <div class="stage">
+        <canvas id="canvas"></canvas>
+        <div class="hint">Move cursor to steer observer · Click map to place 2.5D target · Space to lock</div>
+      </div>
+      <div class="skyline-dock">
+        <div class="skyline-dock-head">
+          <span class="group-title" id="skylineTitle">360° Skyline Horizon Profile (0°–90°)</span>
+          <span id="skylineSummary">SVF <strong>1.000</strong> · Mean 0.0° · Max 0.0°</span>
+        </div>
+        <canvas id="skylineCanvas" width="900" height="84"></canvas>
+      </div>
     </main>
 
     <script type="module">
       import {
         checkVisibility25D,
         computeDualIsovist,
+        computeIsovistMetrics,
+        computeSkylineProfile,
         createLocalProjection,
         dualIsovistToGeoJSON,
       } from "../dist/esm/index.js";
@@ -370,6 +449,8 @@
       const ctx = canvas.getContext("2d");
       const profileCanvas = document.getElementById("profileCanvas");
       const pctx = profileCanvas.getContext("2d");
+      const skylineCanvas = document.getElementById("skylineCanvas");
+      const sctx = skylineCanvas.getContext("2d");
 
       function seededRng(seed) {
         let s = seed >>> 0;
@@ -552,21 +633,156 @@
         nearRadius: document.getElementById("nearRadius"),
         farRadius: document.getElementById("farRadius"),
         rayCount: document.getElementById("rayCount"),
+        fovDeg: document.getElementById("fovDeg"),
+        facingDeg: document.getElementById("facingDeg"),
+        facingLabel: document.getElementById("facingLabel"),
         targetHeight: document.getElementById("targetHeight"),
         vEye: document.getElementById("vEye"),
         vNear: document.getElementById("vNear"),
         vFar: document.getElementById("vFar"),
         vRays: document.getElementById("vRays"),
+        vFov: document.getElementById("vFov"),
+        vFacing: document.getElementById("vFacing"),
         vTargetH: document.getElementById("vTargetH"),
         mMs: document.getElementById("mMs"),
         mBldg: document.getElementById("mBldg"),
         mOpenNear: document.getElementById("mOpenNear"),
         mOpenFar: document.getElementById("mOpenFar"),
+        mSvf: document.getElementById("mSvf"),
+        mPeakSky: document.getElementById("mPeakSky"),
+        mCompact: document.getElementById("mCompact"),
+        mOcc: document.getElementById("mOcc"),
         mMax: document.getElementById("mMax"),
         mAz: document.getElementById("mAz"),
         visBadge: document.getElementById("visBadge"),
         visDetail: document.getElementById("visDetail"),
+        skylineTitle: document.getElementById("skylineTitle"),
+        skylineSummary: document.getElementById("skylineSummary"),
       };
+
+      function compassCardinal(deg) {
+        const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        return dirs[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+      }
+
+      function renderSkylineHorizon(skyline) {
+        const dpr = window.devicePixelRatio || 1;
+        const box = skylineCanvas.getBoundingClientRect();
+        const w = Math.max(300, Math.floor(box.width));
+        const h = Math.max(64, Math.floor(box.height));
+        if (skylineCanvas.width !== w * dpr || skylineCanvas.height !== h * dpr) {
+          skylineCanvas.width = w * dpr;
+          skylineCanvas.height = h * dpr;
+        }
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        sctx.fillStyle = "#0a0a0a";
+        sctx.fillRect(0, 0, w, h);
+
+        const padL = 28;
+        const padR = 12;
+        const padT = 8;
+        const padB = 16;
+        const plotW = w - padL - padR;
+        const plotH = h - padT - padB;
+        const baseY = h - padB;
+
+        // Horizontal 30° / 60° / 90° elevation guides
+        sctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        sctx.lineWidth = 1;
+        for (const deg of [0, 30, 60, 90]) {
+          const y = baseY - (deg / 90) * plotH;
+          sctx.strokeStyle = deg === 0 ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.06)";
+          sctx.beginPath();
+          sctx.moveTo(padL, y);
+          sctx.lineTo(w - padR, y);
+          sctx.stroke();
+          if (deg === 0 || deg === 45 || deg === 30 || deg === 60 || deg === 90) {
+            sctx.fillStyle = "rgba(255, 255, 255, 0.36)";
+            sctx.fillText(`${deg}°`, 4, Math.max(padT + 6, y + 3));
+          }
+        }
+
+        const n = skyline.raysCast;
+        if (n < 2) return;
+        const isPartial = skyline.fovDeg < 360;
+        const denom = isPartial ? n - 1 : n;
+
+        // Vertical compass tick lines
+        const tickCount = 4;
+        for (let t = 0; t <= tickCount; t += 1) {
+          const frac = t / tickCount;
+          const x = padL + frac * plotW;
+          sctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+          sctx.beginPath();
+          sctx.moveTo(x, padT);
+          sctx.lineTo(x, baseY);
+          sctx.stroke();
+
+          let label;
+          if (!isPartial) {
+            label = ["0° N", "90° E", "180° S", "270° W", "360° N"][t];
+          } else {
+            const az =
+              (((skyline.facingAzimuthDeg - skyline.fovDeg * 0.5 + skyline.fovDeg * frac) % 360) + 360) % 360;
+            label = `${Math.round(az)}° ${compassCardinal(az)}`;
+          }
+          sctx.fillStyle = "rgba(255, 255, 255, 0.42)";
+          const tw = sctx.measureText(label).width;
+          const tx = t === 0 ? x : t === tickCount ? x - tw : x - tw * 0.5;
+          sctx.fillText(label, tx, h - 4);
+        }
+
+        // Filled monochrome urban skyline silhouette
+        sctx.beginPath();
+        sctx.moveTo(padL, baseY);
+        let peakIdx = 0;
+        let peakDeg = -1;
+        for (let i = 0; i < n; i += 1) {
+          const deg = skyline.elevationAnglesDeg[i];
+          const x = padL + (i / denom) * plotW;
+          const y = baseY - (Math.min(90, deg) / 90) * plotH;
+          sctx.lineTo(x, y);
+          if (deg > peakDeg) {
+            peakDeg = deg;
+            peakIdx = i;
+          }
+        }
+        if (!isPartial) {
+          const y0 = baseY - (Math.min(90, skyline.elevationAnglesDeg[0]) / 90) * plotH;
+          sctx.lineTo(padL + plotW, y0);
+        }
+        sctx.lineTo(padL + plotW, baseY);
+        sctx.closePath();
+        sctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+        sctx.fill();
+
+        // Crisp luminous top skyline ridge
+        sctx.beginPath();
+        for (let i = 0; i < n; i += 1) {
+          const deg = skyline.elevationAnglesDeg[i];
+          const x = padL + (i / denom) * plotW;
+          const y = baseY - (Math.min(90, deg) / 90) * plotH;
+          if (i === 0) sctx.moveTo(x, y);
+          else sctx.lineTo(x, y);
+        }
+        if (!isPartial) {
+          const y0 = baseY - (Math.min(90, skyline.elevationAnglesDeg[0]) / 90) * plotH;
+          sctx.lineTo(padL + plotW, y0);
+        }
+        sctx.strokeStyle = "rgba(255, 255, 255, 0.78)";
+        sctx.lineWidth = 1.25;
+        sctx.stroke();
+
+        // Highlight peak skyline point
+        if (peakDeg > 0.1) {
+          const px = padL + (peakIdx / denom) * plotW;
+          const py = baseY - (Math.min(90, peakDeg) / 90) * plotH;
+          sctx.fillStyle = "#fcd34d";
+          sctx.beginPath();
+          sctx.arc(px, py, 3, 0, Math.PI * 2);
+          sctx.fill();
+        }
+      }
 
       const WORLD_SPAN = 960;
 
@@ -708,21 +924,35 @@
           el.nearRadius.value = String(nearRadiusM);
         }
         const rayCount = Number(el.rayCount.value);
+        const fovDeg = Number(el.fovDeg.value);
+        const facingAzimuthDeg = Number(el.facingDeg.value);
+        const isPartialFov = fovDeg < 360;
+        el.facingDeg.disabled = !isPartialFov;
+        el.facingLabel.classList.toggle("disabled", !isPartialFov);
         const targetHeightM = Number(el.targetHeight.value);
 
         el.vEye.textContent = `${eyeHeightM.toFixed(1)} m`;
         el.vNear.textContent = `${nearRadiusM} m`;
         el.vFar.textContent = `${farRadiusM} m`;
         el.vRays.textContent = `${rayCount}`;
+        el.vFov.textContent = isPartialFov ? `${fovDeg}°` : "360° (Full)";
+        el.vFacing.textContent = `${facingAzimuthDeg}° (${compassCardinal(facingAzimuthDeg)})`;
         el.vTargetH.textContent = `${targetHeightM} m`;
 
+        const fovOpts = isPartialFov ? { fovDeg, facingAzimuthDeg } : {};
         const t0 = performance.now();
         const dual = computeDualIsovist(observer, buildings, {
           nearRadiusM,
           farRadiusM,
           rayCount,
           eyeHeightM,
+          ...fovOpts,
         });
+        const skyline = computeSkylineProfile(dual.index, {
+          rayCount: isPartialFov ? Math.min(rayCount, Math.max(36, Math.ceil(fovDeg) + 1)) : 360,
+          ...fovOpts,
+        });
+        const metrics = computeIsovistMetrics(dual.far);
         const vis = checkVisibility25D(dual.index, {
           x: target.x,
           y: target.y,
@@ -735,8 +965,23 @@
         el.mBldg.textContent = `${dual.index.buildingsEvaluated}`;
         el.mOpenNear.textContent = `${(dual.near.opennessRatio * 100).toFixed(1)}%`;
         el.mOpenFar.textContent = `${(dual.far.opennessRatio * 100).toFixed(1)}%`;
+        el.mSvf.textContent = skyline.skyViewFactor.toFixed(3);
+        el.mPeakSky.textContent = `${skyline.maxElevationDeg.toFixed(1)}°`;
+        el.mCompact.textContent = metrics.compactness.toFixed(2);
+        el.mOcc.textContent = `${metrics.occlusivityM.toFixed(0)} m`;
         el.mMax.textContent = `${dual.far.maxSightlineM.toFixed(0)} m`;
         el.mAz.textContent = `${dual.far.dominantVistaAzimuthDeg.toFixed(0)}°`;
+
+        el.skylineTitle.textContent = isPartialFov
+          ? `${fovDeg}° Skyline Horizon Profile (${facingAzimuthDeg}° ${compassCardinal(facingAzimuthDeg)})`
+          : "360° Skyline Horizon Profile (0°–90°)";
+        el.skylineSummary.innerHTML =
+          `SVF <strong>${skyline.skyViewFactor.toFixed(3)}</strong> · ` +
+          `Mean ${skyline.meanElevationDeg.toFixed(1)}° · ` +
+          `Max ${skyline.maxElevationDeg.toFixed(1)}°` +
+          (skyline.tallestBlockerId
+            ? ` @ ${Math.round(skyline.maxElevationAzimuthDeg)}° (${skyline.tallestBlockerId})`
+            : " (Open sky)");
 
         el.visBadge.innerHTML = `<span class="pill ${vis.visibility}">${vis.visibility}</span>`;
         el.visDetail.textContent =
@@ -747,6 +992,7 @@
           ` · Visible ${vis.visibleHeightM.toFixed(1)} m`;
 
         renderProfile(vis, eyeHeightM, targetHeightM);
+        renderSkylineHorizon(skyline);
 
         // Neutral matte-black canvas
         ctx.fillStyle = "#0a0a0a";
@@ -814,6 +1060,21 @@
 
         drawPoly(dual.far.vertices, "rgba(255, 255, 255, 0.065)", "rgba(255, 255, 255, 0.28)", 1);
         drawPoly(dual.near.vertices, "rgba(255, 255, 255, 0.145)", "rgba(255, 255, 255, 0.78)", 1.35);
+
+        // Subtle visual centroid marker (space syntax drift indicator)
+        if (metrics.driftM > 2) {
+          const centC = worldToCanvas(metrics.centroid, w, h);
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(centC.x - 4, centC.y);
+          ctx.lineTo(centC.x + 4, centC.y);
+          ctx.moveTo(centC.x, centC.y - 4);
+          ctx.lineTo(centC.x, centC.y + 4);
+          ctx.stroke();
+          ctx.restore();
+        }
 
         // Dominant vista compass vector
         if (dual.far.maxSightlineM > 1) {
@@ -963,7 +1224,15 @@
         }
       });
 
-      for (const input of [el.eyeHeight, el.nearRadius, el.farRadius, el.rayCount, el.targetHeight]) {
+      for (const input of [
+        el.eyeHeight,
+        el.nearRadius,
+        el.farRadius,
+        el.rayCount,
+        el.fovDeg,
+        el.facingDeg,
+        el.targetHeight,
+      ]) {
         input.addEventListener("input", render);
       }
 
