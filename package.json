@@ -1,7 +1,7 @@
 {
   "name": "@kviria/isovist",
-  "version": "0.1.0",
-  "description": "Zero-dependency 2D dual-range isovist and 2.5D skyline visibility engine for urban geometry in TypeScript",
+  "version": "0.2.0",
+  "description": "Zero-dependency 2D dual-range isovist, directional FOV, space syntax metrics, and 2.5D skyline / Sky View Factor visibility engine in TypeScript",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -11,6 +11,9 @@
     "visibility-polygon",
     "viewshed",
     "skyline",
+    "sky-view-factor",
+    "svf",
+    "fov",
     "2.5d",
     "urban-geometry",
     "space-syntax",
@@ -63,6 +66,16 @@
       "require": {
         "types": "./dist/cjs/geojson.d.ts",
         "default": "./dist/cjs/geojson.js"
+      }
+    },
+    "./metrics": {
+      "import": {
+        "types": "./dist/esm/metrics.d.ts",
+        "default": "./dist/esm/metrics.js"
+      },
+      "require": {
+        "types": "./dist/cjs/metrics.d.ts",
+        "default": "./dist/cjs/metrics.js"
       }
     }
   },
