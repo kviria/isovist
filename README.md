@@ -18,27 +18,31 @@ Runs identically in Node.js, browsers, Bun, Deno, and edge runtimes. Computes su
 ## Architecture
 
 ```text
-  Inputs                                               Outputs
-  ──────────────────────────────────                   ─────────────────────────────────────────────
-  • Observer (x, y) or GeoJSON lng/lat                 1. Dual-Range & Directional 2D Isovists
-  • Eye height (e.g. 1.7 m, 35 m)                         • Ordered CCW polygon (360° or FOV sector)
-  • Optional fovDeg & facingAzimuthDeg                    • Area (m²), openness [0, 1], max sightline
-  • 2.5D building rings + heightM                         • Dominant vista bearing & per-building arcs
-  • Optional lazy terrain elevation(x, y)                 • Benedikt metrics (/metrics): compactness,
-                                                            occlusivity, centroid, visual drift
-                    │
-                    ▼                                  2. 2.5D Skyline & Sky View Factor (SVF)
-  ┌────────────────────────────────────────────┐          • Clockwise horizon elevation array (0°–90°)
-  │  2D Horizon Kernel                         │          • Exact analytical SVF ∈ [0, 1]
-  │  • Pre-normalization AABB + range cull     │─────────▶• Per-ray blocking distance & occluder ID
-  │  • 2-pass near-first radial projection     │
-  │  • Zero-trig 8-octant AABB horizon cull    │       3. 2.5D Target Sightlines (checkVisibility25D)
-  │  • L1-cache Float64Array / Int32Array      │          • directly_visible / visible_above_skyline
-  │                                            │          • occluded / out_of_range + visible height
-  │  2.5D Skyline & DDA Kernel                 │
-  │  • Lossless 8-octant min-slope skyline cull│       4. Brute-Force Reference Oracle (/oracle)
-  │  • Lazy 64 m uniform grid + 2D Grid DDA    │          • Independent 2D/2.5D/skyline verification
-  └────────────────────────────────────────────┘          • Geometric & nesting invariant checker
+  Inputs
+  ┌───────────────────────────────────────────────────────────────────────────────────┐
+  │  • Observer (x, y) or WGS84 GeoJSON (lng, lat)                                    │
+  │  • Eye height, near/far radii, optional directional fovDeg & facingAzimuthDeg     │
+  │  • 2.5D building rings + heightM (+ optional courtyard holes & groundElevationAt) │
+  └─────────────────────────────────────────┬─────────────────────────────────────────┘
+                                            │
+                                            v
+  ┌───────────────────────────────────────────────────────────────────────────────────┐
+  │  Core Visibility Kernel                                                           │
+  │  • 2D Horizon:   pre-norm AABB cull -> 2-pass near-first -> 8-octant AABB cull    │
+  │  • 2.5D Skyline: lossless 8-octant min-slope cull -> exact SVF = 1 / (1 + tan^2)  │
+  │  • 2.5D Targets: lazy 64 m uniform grid + Amanatides-Woo 2D Grid DDA (~4-8 cells) │
+  └─────────────┬───────────────────────────┬───────────────────────────┬─────────────┘
+                │                           │                           │
+                v                           v                           v
+  ┌───────────────────────────┐ ┌───────────────────────┐ ┌───────────────────────────┐
+  │ 2D Isovist & Space Syntax │ │ 2.5D Skyline & SVF    │ │ 2.5D Sightlines & Oracle  │
+  ├───────────────────────────┤ ├───────────────────────┤ ├───────────────────────────┤
+  │ • 360° or FOV sector      │ │ • 0°-90° horizon      │ │ • directly_visible        │
+  │ • Dual-range near <= far  │ │ • Exact SVF in [0, 1] │ │ • visible_above_skyline   │
+  │ • Area, openness, arcs    │ │ • Peak angle & ID     │ │ • occluded / out_of_range │
+  │ • Compactness, drift,     │ │ • Lazy DEM terrain    │ │ • Visible clearance (m)   │
+  │   occlusivity (/metrics)  │ │ • Clockwise azimuths  │ │ • Brute-force (/oracle)   │
+  └───────────────────────────┘ └───────────────────────┘ └───────────────────────────┘
 ```
 
 ## Installation
